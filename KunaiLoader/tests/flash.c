@@ -2,11 +2,12 @@
 #include "../source/packages/catalog.h"
 #include "../source/etc/internal.h"
 #include <assert.h>
+#include "../source/etc/system_data.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
-static unsigned char flash[448][4096];
+static unsigned char flash[4032][4096];
 static int writes_until_fault = -1;
 
 static int read_block(const struct lfs_config *c, lfs_block_t b, lfs_off_t off, void *dst,
@@ -58,6 +59,41 @@ static void put(const char *path, const void *data, size_t size)
     assert(!lfs_file_open(&lfs, &f, path, LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC));
     assert(lfs_file_write(&lfs, &f, data, size) == (lfs_ssize_t)size);
     assert(!lfs_file_close(&lfs, &f));
+}
+
+static void test_ipl_install(void)
+{
+    IplTarget ref = {.device = "MMCE A", .path = "/ipl/pal.bin", .digest = {1}}, loaded;
+    unsigned char *image = malloc(IPL_BYTES), *out = malloc(IPL_BYTES);
+    assert(image && out);
+    memset(image, 0x5a, IPL_BYTES);
+    for (unsigned mib = 2; mib <= 16; mib *= 2) {
+        config.block_count = mib * 256 - 64;
+        assert(!lfs_format(&lfs, &config));
+        assert(internal_ipl_supported() == (mib >= 4));
+        assert(!internal_set_ipl(&ref));
+        if (mib == 2) {
+            assert(internal_install_ipl(&ref, image));
+            assert(internal_ipl_target(&loaded) && !memcmp(&loaded, &ref, sizeof(ref)));
+            continue;
+        }
+        assert(!internal_install_ipl(&ref, image));
+        assert(internal_ipl_target(&loaded) && !strcmp(loaded.device, IPL_FLASH_DEVICE));
+        assert(internal_set_ipl(&loaded));
+        image[0] ^= 1;
+        writes_until_fault = mib == 4 ? -1 : 15;
+        assert(
+            internal_install_ipl(&ref, image)); // no space on 4 MiB, simulated I/O error otherwise
+        writes_until_fault = -1;
+        image[0] ^= 1;
+        assert(internal_read_ipl(&loaded, out) && !memcmp(image, out, IPL_BYTES));
+        if (mib >= 8)
+            assert(!internal_install_ipl(&ref, image));
+        assert(!internal_set_ipl(NULL) && !internal_ipl_target(&loaded));
+    }
+    free(image);
+    free(out);
+    puts("2/4/8/16 MiB IPL installation, readback and failed replacement passed");
 }
 
 static void test_distribution(void)
@@ -191,6 +227,7 @@ int main(void)
     assert(flash_loader(&lfs, dol, sizeof(dol), true));
     assert(!lfs_unmount(&lfs));
     test_distribution();
+    test_ipl_install();
     puts("Flash capacity, deletion, hotkey cleanup and staged loader update passed");
     puts("LittleFS START, browsing, free space, loader protection and hotkeys passed");
 }

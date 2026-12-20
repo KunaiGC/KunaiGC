@@ -10,19 +10,20 @@
 void *load_plain_ipl(IplTarget *target, bool pinned, const IplRevision **revision)
 {
     *revision = NULL;
-    const Storage *card = card_named(target->device);
-    if (!card)
+    bool flash = !strcmp(target->device, IPL_FLASH_DEVICE);
+    const Storage *card = flash ? NULL : card_named(target->device);
+    if (!flash && !card)
         return NULL;
     uint8_t *image = allocate_dol(IPL_BYTES);
     if (!image)
         return NULL;
     uint8_t digest[crypto_hash_sha256_BYTES];
     const IplRevision *rev = NULL;
-    if (read_exact(card->read, target->path, image, IPL_BYTES))
+    if (flash ? internal_read_ipl(target, image)
+              : read_exact(card->read, target->path, image, IPL_BYTES))
         rev = ipl_revision(image, IPL_BYTES);
     if (!rev || crypto_hash_sha256(digest, image, IPL_BYTES) ||
-        (pinned && memcmp(digest, target->digest, sizeof(digest))) ||
-        !wrap_bs2(image, IPL_BYTES, rev)) {
+        (pinned && memcmp(digest, target->digest, sizeof(digest)))) {
         free(image);
         return NULL;
     }
@@ -37,7 +38,13 @@ void *default_ipl(const IplRevision **revision)
     *revision = NULL;
     if (!internal_ipl_target(&target))
         return NULL;
-    return load_plain_ipl(&target, true, revision);
+    void *image = load_plain_ipl(&target, true, revision);
+    if (image && !wrap_bs2(image, IPL_BYTES, *revision)) {
+        free(image);
+        *revision = NULL;
+        return NULL;
+    }
+    return image;
 }
 
 const char *preview_ipl(BootPath app)
@@ -51,5 +58,6 @@ const char *preview_ipl(BootPath app)
         return NULL;
     free(image);
     snprintf(app, sizeof(BootPath), "IPL %s", rev->name);
-    return card_named(target.device)->name;
+    return !strcmp(target.device, IPL_FLASH_DEVICE) ? IPL_FLASH_DEVICE
+                                                    : card_named(target.device)->name;
 }

@@ -209,8 +209,17 @@ static const IplRevision *pending_ipl;
 
 void *try_default_ipl(void) { return default_ipl(&pending_ipl); }
 
-static void *boot_image(bool assign)
+static void *boot_image(bool assign, bool installed)
 {
+    bool install = false;
+    if (assign && internal_ipl_supported()) {
+        static const char *const options[] = {"Keep on SD / MMCE", "Install to Kunai Flash"};
+        int choice = choose("Default IPL storage", options, 2,
+                            "A flash install boots without the source card.");
+        if (choice < 0)
+            return NULL;
+        install = choice == 1;
+    }
     const Storage *card = select_card(assign ? "Set default IPL" : "Boot plain IPL", false);
     IplTarget target = {0};
     if (!card || !select_backup(card, target.path, IPL_BYTES))
@@ -225,22 +234,32 @@ static void *boot_image(bool assign)
         return NULL;
     }
     char info[520];
-    snprintf(info, sizeof(info), "%s    %s video    %s\n%s\n\n%s", rev->name, video_names[rev->tv],
-             target.device, target.path,
-             assign ? "Boot this IPL before the default DOL. Hold Z for the menu. The image stays "
-                      "on the card."
-                    : "Experimental RAM boot. A different TV standard may cause a blank screen. "
-                      "The IPL can change SRAM settings.");
-    if (!confirm(assign ? "Set as default IPL?" : "Start IPL from RAM?", info)) {
+    const char *action =
+        install  ? "Install 2 MiB to Kunai Flash. Hold Z for the menu."
+        : assign ? "Boot from this card by default. Hold Z for the menu."
+                 : "Experimental RAM boot. Video may go blank. The IPL can change SRAM settings.";
+    snprintf(info, sizeof(info), "%s    %s video    %s\n%s\n\n%s%s", rev->name,
+             video_names[rev->tv], target.device, target.path, action,
+             assign && installed ? " This replaces the installed IPL." : "");
+    if (!confirm(install  ? "Install default IPL?"
+                 : assign ? "Set as default IPL?"
+                          : "Start IPL from RAM?",
+                 info)) {
         free(image);
         return NULL;
     }
     if (assign) {
-        free(image);
         ui_busy("Saving default IPL", "Keep power on.");
-        const char *error = internal_set_ipl(&target);
+        const char *error =
+            install ? internal_install_ipl(&target, image) : internal_set_ipl(&target);
+        free(image);
         refresh_flash();
         message(error ? error : "Default IPL saved. Your DOL assignments are kept as fallback.");
+        return NULL;
+    }
+    if (!wrap_bs2(image, IPL_BYTES, rev)) {
+        free(image);
+        message("Invalid IPL boot header.");
         return NULL;
     }
     pending_ipl = rev;
@@ -256,6 +275,7 @@ static void *ipl_menu(void)
     for (;;) {
         IplTarget target;
         bool active = internal_ipl_target(&target);
+        bool installed = active && !strcmp(target.device, IPL_FLASH_DEVICE);
         for (;;) {
             ui_page("IPL Manager", "RAM boot is experimental");
             for (unsigned i = 0; i < 5; ++i)
@@ -277,11 +297,15 @@ static void *ipl_menu(void)
         if (pos < 2)
             inspect_rom(pos == 1);
         else if (pos == 2 || pos == 3) {
-            void *image = boot_image(pos == 3);
+            void *image = boot_image(pos == 3, installed);
             if (image)
                 return image;
-        } else if (confirm("Clear default IPL?",
-                           "Restore normal DOL boot? The IPL file and all hotkeys are kept.")) {
+        } else if (confirm(
+                       "Clear default IPL?",
+                       installed
+                           ? "Delete the installed IPL from Kunai Flash? The source card and "
+                             "hotkeys are kept."
+                           : "Restore normal DOL boot? The IPL file and all hotkeys are kept.")) {
             const char *error = internal_set_ipl(NULL);
             refresh_flash();
             message(error ? error : "Normal DOL boot restored.");

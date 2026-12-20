@@ -10,7 +10,8 @@ void *internal_boot(unsigned key);
 bool internal_space(unsigned *free_kib, unsigned *total_kib);
 const char *internal_delete(const char *path);
 
-// A small reference on LittleFS. The 2 MiB IPL always stays on the card.
+// Card references contain only the header. Flash installs append the original 2 MiB image.
+#define IPL_FLASH_DEVICE "Kunai Flash"
 typedef struct {
     char device[16];
     BootPath path;
@@ -18,3 +19,6 @@ typedef struct {
 } IplTarget;
 bool internal_ipl_target(IplTarget *target);
 const char *internal_set_ipl(const IplTarget *target);
+bool internal_ipl_supported(void);
+const char *internal_install_ipl(const IplTarget *target, const void *image);
+bool internal_read_ipl(const IplTarget *target, void *image);

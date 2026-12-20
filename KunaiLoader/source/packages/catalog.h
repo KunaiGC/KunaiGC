@@ -22,6 +22,8 @@ int http_get(const char *ip, unsigned port, const char *host, const char *prefix
              void *output, size_t limit, bool (*progress)(size_t));
 void *package_browser(void);
 struct lfs;
+const char *stage_verified(struct lfs *fs, const void *data, size_t size, const char *temp,
+                           const char *target);
 const char *save_start(struct lfs *fs, const void *data, size_t size);
 void hotkey_menu(void);
 void *launch_menu(void);

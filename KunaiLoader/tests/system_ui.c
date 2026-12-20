@@ -47,6 +47,23 @@ const char *internal_set_ipl(const IplTarget *target)
         saved_target = *target;
     return NULL;
 }
+static bool large;
+static uint8_t installed_image[IPL_BYTES];
+bool internal_ipl_supported(void) { return large; }
+const char *internal_install_ipl(const IplTarget *target, const void *image)
+{
+    assert(large);
+    internal_set_ipl(target);
+    strcpy(saved_target.device, IPL_FLASH_DEVICE);
+    memcpy(installed_image, image, IPL_BYTES);
+    return NULL;
+}
+bool internal_read_ipl(const IplTarget *target, void *image)
+{
+    assert(!strcmp(target->device, IPL_FLASH_DEVICE));
+    memcpy(image, installed_image, IPL_BYTES);
+    return true;
+}
 void refresh_flash(void) {}
 bool read_ipl(uint8_t *image)
 {
@@ -142,11 +159,6 @@ int main(int argc, char **argv)
                    PAD_BUTTON_B,
                    0};
     assert(!ipl_menu() && !*keys && configured && settings_writes == 1 && !pending_ipl);
-    if (argc == 2 && !strcmp(argv[1], "--capture")) {
-        FILE *f = fopen("build/gui-ipl.yuv", "wb");
-        assert(f && fwrite(front, 1, 480 * STRIDE, f) == 480 * STRIDE);
-        fclose(f);
-    }
     BootPath app;
     assert(!strcmp(preview_ipl(app), card.name) && !strcmp(app, "IPL PAL 1.0"));
     void *image = try_default_ipl();
@@ -161,8 +173,30 @@ int main(int argc, char **argv)
     unsupported = true;
     assert(!try_default_ipl() && !pending_ipl);
     unsupported = false;
+    large = true;
+    ui_flash(13152, 16128);
+    keys = (u16[]){PAD_BUTTON_UP, PAD_BUTTON_UP, PAD_BUTTON_A, PAD_BUTTON_DOWN,
+                   PAD_BUTTON_A,  PAD_BUTTON_B,  PAD_BUTTON_B, 0};
+    assert(!ipl_menu() && !*keys && settings_writes == 1);
+    keys = (u16[]){PAD_BUTTON_UP,   PAD_BUTTON_UP, PAD_BUTTON_A,
+                   PAD_BUTTON_DOWN, PAD_BUTTON_A,  PAD_BUTTON_START,
+                   PAD_BUTTON_B,    PAD_BUTTON_B,  0};
+    assert(!ipl_menu() && !*keys && settings_writes == 2);
+    if (argc == 2 && !strcmp(argv[1], "--capture")) {
+        FILE *f = fopen("build/gui-ipl.yuv", "wb");
+        assert(f && fwrite(front, 1, 480 * STRIDE, f) == 480 * STRIDE);
+        fclose(f);
+    }
+    missing = true;
+    assert(!strcmp(preview_ipl(app), IPL_FLASH_DEVICE));
+    image = try_default_ipl();
+    assert(image && pending_ipl && pending_ipl->tv == PAL_TV);
+    free(image);
+    installed_image[0] ^= 1;
+    assert(!try_default_ipl() && !pending_ipl && !preview_ipl(app));
+    missing = false;
     keys = (u16[]){PAD_BUTTON_UP, PAD_BUTTON_A, PAD_BUTTON_START, PAD_BUTTON_B, PAD_BUTTON_B, 0};
-    assert(!ipl_menu() && !*keys && !configured && settings_writes == 2 && !try_default_ipl());
+    assert(!ipl_menu() && !*keys && !configured && settings_writes == 3 && !try_default_ipl());
     puts("Default IPL selection, cancellation, digest mismatch, missing media and clearing passed");
     current.bytes[19] = 5;
     sram_checksum(&current);

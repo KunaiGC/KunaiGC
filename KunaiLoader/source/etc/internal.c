@@ -1,4 +1,6 @@
 #include "internal.h"
+#include "system_data.h"
+#include "../packages/catalog.h"
 #include "dol.h"
 #include "../kunaigc/kunaigc.h"
 #include <stdlib.h>
@@ -221,29 +223,102 @@ static bool valid_target(const IplTarget *target)
            !strstr(target->path, "/./");
 }
 
-bool internal_ipl_target(IplTarget *target)
+static bool large_flash(void)
+{
+    return lfs.cfg->block_count * lfs.cfg->block_size >= 4 * 1024 * 1024 - KUNAI_OFFS;
+}
+
+bool internal_ipl_supported(void)
+{
+    if (!mount_flash())
+        return false;
+    bool supported = large_flash();
+    lfs_unmount(&lfs);
+    return supported;
+}
+
+// One atomic rename commits both the setting and the original image.
+typedef struct {
+    IplTarget target;
+    uint8_t image[IPL_BYTES];
+} InstalledIpl;
+
+static bool read_setting(IplTarget *target, void *image)
 {
     if (!mount_flash())
         return false;
     lfs_file_t file;
-    bool ok = lfs_file_open(&lfs, &file, ipl_setting, LFS_O_RDONLY) == 0;
+    bool ok = !lfs_file_open(&lfs, &file, ipl_setting, LFS_O_RDONLY);
     if (ok) {
-        ok = lfs_file_size(&lfs, &file) == sizeof(*target) &&
-             lfs_file_read(&lfs, &file, target, sizeof(*target)) == sizeof(*target) &&
-             valid_target(target);
-        ok = lfs_file_close(&lfs, &file) == 0 && ok;
+        IplTarget header;
+        lfs_soff_t size = lfs_file_size(&lfs, &file);
+        ok = lfs_file_read(&lfs, &file, &header, sizeof(header)) == sizeof(header) &&
+             valid_target(&header);
+        if (ok && !strcmp(header.device, IPL_FLASH_DEVICE)) {
+            ok = large_flash() && size == sizeof(InstalledIpl);
+            if (ok && image)
+                ok = !memcmp(target, &header, sizeof(header)) &&
+                     lfs_file_read(&lfs, &file, image, IPL_BYTES) == IPL_BYTES;
+        } else {
+            ok = ok && !image && size == sizeof(header);
+        }
+        ok = !lfs_file_close(&lfs, &file) && ok;
+        if (ok)
+            *target = header;
     }
     lfs_unmount(&lfs);
     return ok;
 }
 
+bool internal_ipl_target(IplTarget *target) { return read_setting(target, NULL); }
+
+bool internal_read_ipl(const IplTarget *target, void *image)
+{
+    IplTarget expected = *target;
+    return image && read_setting(&expected, image);
+}
+
 const char *internal_set_ipl(const IplTarget *target)
 {
-    if (target && !valid_target(target))
+    if (target && (!valid_target(target) || !strcmp(target->device, IPL_FLASH_DEVICE)))
         return "Invalid IPL device or path.";
     if (!mount_flash())
         return "Cannot access internal flash.";
     const char *error = store_setting(ipl_setting, target, sizeof(*target));
+    lfs_unmount(&lfs);
+    return error;
+}
+
+const char *internal_install_ipl(const IplTarget *target, const void *image)
+{
+    if (!target || !valid_target(target) || !image)
+        return "Invalid IPL image or path.";
+    if (!mount_flash())
+        return "Cannot access internal flash.";
+    const char *error = "IPL installation requires at least 4 MiB of Kunai Flash.";
+    if (!large_flash())
+        goto done;
+    InstalledIpl *copy = malloc(sizeof(*copy));
+    error = "Insufficient memory for IPL installation.";
+    if (!copy)
+        goto done;
+    copy->target = *target;
+    memset(copy->target.device, 0, sizeof(copy->target.device));
+    strcpy(copy->target.device, IPL_FLASH_DEVICE);
+    memcpy(copy->image, image, IPL_BYTES);
+    error = "Cannot prepare IPL installation.";
+    int result = lfs_mkdir(&lfs, "/KUNAIGC");
+    if (!result || result == LFS_ERR_EXIST) {
+        // Reserved staging path. Reclaim a partial write after power loss.
+        const char *tmp = "/KUNAIGC/ipl-v1.tmp";
+        struct lfs_info info;
+        result = lfs_stat(&lfs, tmp, &info);
+        if (result == LFS_ERR_NOENT ||
+            (!result && info.type == LFS_TYPE_REG && !lfs_remove(&lfs, tmp)))
+            error = stage_verified(&lfs, copy, sizeof(*copy), tmp, ipl_setting);
+    }
+    free(copy);
+done:
     lfs_unmount(&lfs);
     return error;
 }

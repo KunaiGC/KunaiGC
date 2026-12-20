@@ -64,14 +64,25 @@ The loader does not change the NTSC-U/J hardware region or patch disc
 checks. A different TV standard can cause a blank display. Back up SRAM
 first because the running IPL can change settings.
 
-**Set default IPL** in System Tools → IPL Manager saves the selected
-device, file path and SHA-256 digest in `/KUNAIGC/ipl-v1.cfg` on LittleFS
-after START confirmation. The image stays on the card. Test it once before
-making it the default. KunaiLoader checks the full image and BS2 revision at
-each boot. If the device is unavailable or the image changes, the previous
-DOL boot order applies. USB Gecko, START and button assignments still take
-priority. Hold Z to return to the menu and choose **Clear default IPL** to
-remove the preference without deleting the image or changing any DOL assignments.
+**Set default IPL** in System Tools → IPL Manager lets you choose where
+to keep a supported plain 2 MiB image. Test it once before making it the
+default. Select the source file and press START to confirm.
+
+- **Keep on SD / MMCE** saves the device, path and SHA-256 digest on
+  LittleFS. On 2 MiB chips the manager goes directly to card selection.
+- **Install to Kunai Flash** is available on 4, 8 and 16 MiB chips. It
+  stores the full image with its settings in `/KUNAIGC/ipl-v1.cfg` and
+  boots without a card. Installation needs room for a new copy plus
+  filesystem overhead while the previous default remains in place.
+  KunaiLoader reads back and compares the staged file before replacing
+  the default. Keep power on throughout the write and verification.
+
+KunaiLoader checks the full image digest and BS2 revision at each boot.
+If verification fails or the source is missing, normal DOL boot applies.
+USB Gecko, START and button assignments still take priority. Hold Z to
+return to the menu. **Clear default IPL** removes the setting and any
+installed copy. Switching to a card also removes the installed copy.
+The source file, original console ROM and DOL assignments are preserved.
 
 **SRAM Manager** saves 64-byte backups. In the editor, use Up/Down to
 select language, sound, progressive scan, PAL60 or horizontal position.

@@ -8,8 +8,8 @@
 
 // Keep the previous file intact until a closed, byte-verified replacement
 // can be committed with one atomic LittleFS rename.
-static const char *stage(lfs_t *fs, const void *data, size_t size, const char *temp,
-                         const char *target)
+const char *stage_verified(lfs_t *fs, const void *data, size_t size, const char *temp,
+                           const char *target)
 {
     lfs_file_t file;
     lfs_ssize_t used = lfs_fs_size(fs);
@@ -53,7 +53,7 @@ const char *save_start(lfs_t *fs, const void *data, size_t size)
     struct lfs_info info;
     if (lfs_stat(fs, "swiss.dol", &info) != LFS_ERR_NOENT)
         return "Internal START slot occupied or inaccessible.";
-    return stage(fs, data, size, "package.tmp", "swiss.dol");
+    return stage_verified(fs, data, size, "package.tmp", "swiss.dol");
 }
 
 // A read failure must never be treated as a different installed version.
@@ -106,5 +106,5 @@ const char *flash_loader(lfs_t *fs, const void *data, size_t size, bool install)
     } else if (err != LFS_ERR_NOENT) {
         return "Cannot inspect update staging file.";
     }
-    return install ? stage(fs, data, size, temp, target) : NULL;
+    return install ? stage_verified(fs, data, size, temp, target) : NULL;
 }
