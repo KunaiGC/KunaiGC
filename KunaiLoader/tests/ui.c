@@ -1,5 +1,6 @@
 // Exercise the actual XFB renderer with a simulated vertical retrace.
 #include <assert.h>
+#include <stdlib.h>
 #include "../source/ui.c"
 
 #define FRAME_BYTES (640 * 576 * 2)
@@ -118,10 +119,66 @@ int main(int argc, char **argv)
     ui_init(&preview);
     front = __xfb;
     ui_set_theme(0xff8247);
-    ui_theme_editor(1, false);
+    ui_set_console(0xf0801c);
+    ui_theme_editor(STYLE_CUSTOM, 3, false, false);
     ui_present();
     if (capture)
         dump("build/gui-theme.yuv");
+    for (ThemeStyle style = STYLE_GAMECUBE; style <= STYLE_AFTERMARKET; ++style)
+        for (int i = 0; i < THEME_PRESETS; ++i) {
+            int rgb = theme_presets[style - STYLE_GAMECUBE][i].rgb;
+            assert(ui_theme_style(rgb, rgb) == style && ui_theme_preset(style, rgb) == i);
+            assert(ui_theme_style(rgb, -1) == STYLE_CUSTOM);
+        }
+    assert(ui_theme_style(0xff8247, 0xff8247) == STYLE_CUSTOM && ui_theme_preset(STYLE_CUSTOM, 0) < 0);
+    ui_set_theme(0xf0801c);
+    ui_set_console(0xf0801c);
+    ui_theme_editor(STYLE_GAMECUBE, 1, true, false);
+    ui_present();
+    if (capture)
+        dump("build/gui-theme-gamecube.yuv");
+    ui_set_theme(0x2f7fe0);
+    ui_set_console(0x2f7fe0);
+    ui_theme_editor(STYLE_AFTERMARKET, 1, true, false);
+    ui_present();
+    if (capture)
+        dump("build/gui-theme-aftermarket.yuv");
+    ui_set_theme(-1);
+    ui_set_console(-1);
+    ui_theme_editor(STYLE_ORIGINAL, 0, true, false);
+    ui_present();
+    if (capture)
+        dump("build/gui-theme-original.yuv");
+    // Original menu with a Jet Black shell: the shell darkens, the panel and
+    // the background around the console keep their pixels.
+    ui_set_console(0x202022);
+    ui_home(0, "Swiss", "MMCE A");
+    unsigned shell_pixels = 0, kept = 0;
+    for (int row = 0; row < SIDE; ++row) {
+        const u8 *src = art.console + row * SIDE * 2;
+        const u8 *bg = art.background + (101 + row) * STRIDE + 362 * 2;
+        const u8 *out = frame + (101 + row) * STRIDE + 362 * 2;
+        for (int i = 0; i < SIDE * 2; i += 4) {
+            if (!memcmp(src + i, bg + i, 4) || src[i + 1] < 134) {
+                kept += !memcmp(out + i, src + i, 4);
+                assert(!memcmp(out + i, src + i, 4));
+            } else if (src[i + 1] >= 148) {
+                ++shell_pixels;
+                assert(out[i] <= src[i] && abs(out[i + 1] - 128) < 8 && abs(out[i + 3] - 128) < 8);
+            }
+        }
+    }
+    assert(shell_pixels > 5000 && kept > 5000);
+    // Jet Black preset: black console, grey menu derived from it.
+    ui_set_theme(0x202022);
+    ui_home(0, "Swiss", "MMCE A");
+    ui_present();
+    if (capture)
+        dump("build/gui-home-console.yuv");
+    ui_set_theme(-1);
+    ui_set_console(-1);
+    ui_set_theme(0xff8247);
+    ui_set_console(0xf0801c);
     ui_home(0, "Swiss", "MMCE A");
     ui_present();
     if (capture)

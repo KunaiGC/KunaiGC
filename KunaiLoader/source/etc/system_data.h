@@ -21,5 +21,7 @@ bool sram_edit(Sram *s, unsigned field, int delta);
 bool sram_backup_valid(const char *path, const Sram *s);
 const IplRevision *rom_revision(uint32_t crc);
 const IplRevision *ipl_revision(const uint8_t *image, size_t size);
+void ipl_descramble(uint8_t *data, size_t offset, size_t length);
+const IplRevision *ipl_decode(uint8_t *image, size_t size, bool *encrypted);
 bool valid_bs2_layout(const uint8_t *image, size_t size, const IplRevision *rev);
 bool wrap_bs2(uint8_t *image, size_t size, const IplRevision *rev);

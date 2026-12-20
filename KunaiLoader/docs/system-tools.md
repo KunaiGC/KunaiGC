@@ -11,29 +11,54 @@ the console ROM and boot images, or **SRAM Manager** for console settings.
 
 ## Theme color
 
-Open **System Tools → Theme color** to choose a main color. The editor shows
+Open **System Tools → Theme color** to choose the colors. The editor shows
 the exact hex value and a live preview of the shades used throughout the menu.
-The background, console artwork, text, highlights and meters follow the color.
+The background, console artwork, text, highlights and meters follow the colors.
 Dark highlights are lightened for readability. Controller icons keep their
 GameCube colors.
 
-| Color editor | Home screen |
+| GameCube shell | Custom colors |
 | :---: | :---: |
-| ![RGB controls set to orange](images/theme.png) | ![Home screen using the orange theme](images/theme-home.png) |
+| ![Theme presets with the Spice shell selected](images/theme-gamecube.png) | ![Custom menu color set to orange](images/theme.png) |
 
-- **Up / Down** selects red, green or blue. **Left / Right** adjusts the value.
-- **Y** switches between steps of 16 and 1. **X** previews the original theme.
-- **A** saves to Kunai Flash. **B** cancels and restores the previous theme.
+| Custom: orange menu, Spice console | Jet Black shell |
+| :---: | :---: |
+| ![Home screen with an orange menu and an orange console](images/theme-home.png) | ![Home screen with a black console and a grey menu](images/home-console.png) |
 
-Only saving a changed color writes to LittleFS. The file `/KUNAIGC/theme.rgb`
-contains three bytes in RGB order. Saving the original theme removes this file.
-If the setting is missing or unreadable, KunaiLoader uses its original palette.
+The **Style** row switches between four sets with **Left / Right**:
+
+- **Original**: KunaiLoader's own indigo and mint colors.
+- **GameCube**: choose a console shell. Indigo, Jet Black, Platinum, Spice,
+  Emerald Blue, Starlight Gold and Symphonic Green.
+- **Aftermarket**: choose a replacement shell. Atomic Purple, Clear Blue,
+  Clear Red, Clear Green, Glacier, Pink and Glow.
+- **Custom**: set the console and menu colors separately with red, green
+  and blue bars. They start from the colors shown, so a shell can be tuned.
+
+With a shell, the console picture on the home screen takes its real color
+and every menu color is derived from it. The recolor keeps the shading and
+leaves the grey front panel, ports and lid as drawn. The shell values
+approximate the real consoles.
+
+Move **Down** to the shell row or, in Custom, to **Edit** and the bars. On
+**Edit**, **Left / Right** chooses whether the bars change the console or the
+menu color. In Custom, **Y** switches between steps of 16 and 1. **X**
+previews the original colors. **A** saves to Kunai Flash. **B** cancels and
+restores the previous colors.
+
+Only saving a changed color writes to LittleFS. The files `/KUNAIGC/theme.rgb`
+(menu) and `/KUNAIGC/console.rgb` (console) contain three bytes in RGB order.
+Saving the original colors removes both files. Saved colors that match a
+shell reopen in its style. If a setting is missing or unreadable, KunaiLoader
+uses its original palette and artwork.
 
 ## Inspect or back up the original IPL
 
 KunaiLoader reads the original 2 MiB ROM twice in blocks and compares
 the reads. Inspect shows CRC32, SHA-256 and the revision when recognized.
-Backup saves the original ROM bytes without decryption. Press B to cancel
+An unknown ROM CRC falls back to decrypting and identifying the boot code.
+Backup saves the original, encrypted ROM bytes. That file can be booted or
+set as the default IPL directly. Press B to cancel
 during the read. The loader never writes to the original IPL ROM.
 
 ## Try an IPL from RAM
@@ -42,31 +67,35 @@ during the read. The loader never writes to the original IPL ROM.
 > Back up SRAM first. A running IPL can change settings, and a different TV
 > standard can leave the display blank. Hold **Z** at startup to reopen the menu.
 
-**Boot plain IPL once** is experimental. Select a plain 2 MiB `.bin`
-image from SD or MMCE. The loader recognizes retail BS2 revisions by
-length and XXH3, selects the corresponding video standard and uses its
+**Boot IPL once** is experimental. Select a 2 MiB `.bin` image from SD
+or MMCE. Both encrypted ROM dumps (the bytes of the chip, like Swiss
+`ipl.bin` or a Dolphin `IPL.bin`) and decrypted images (Swiss
+`ipl_clear.bin`) work. An encrypted dump is decrypted in RAM with the
+bootrom descrambler ported from Swiss. The loader recognizes retail BS2
+revisions by length and XXH3, selects the corresponding video standard and uses its
 low-memory DOL relocator to start BS2 from RAM after START confirmation.
-The confirmation screen shows the revision, region family, source, CRC32
-and SHA-256 of the entire file. NTSC revisions are shared by the USA and
+The confirmation screen shows the revision, region family, whether the
+file is encrypted or decrypted, source, CRC32 and SHA-256 of the entire
+file as stored. NTSC revisions are shared by the USA and
 Japan. The loader checks the boot code against known revisions and validates
 its memory layout before confirmation. The full-file digest lets you compare
 the selected image with your own trusted copy. Press B to cancel.
 
 Supported revisions are NTSC 1.0, 1.1 and both 1.2 variants, PAL 1.0 and
-1.2, and MPAL 1.1. A raw encrypted backup cannot be used directly.
+1.2, and MPAL 1.1.
 The loader does not change the NTSC-U/J hardware region or patch disc
 checks.
 
 ## Set a default IPL
 
-Test the image with **Boot plain IPL once** first. Then choose **Set default IPL**,
+Test the image with **Boot IPL once** first. Then choose **Set default IPL**,
 choose storage if prompted, select the source file and press **START**.
 
 - **Keep on SD / MMCE** saves the device, path and SHA-256 digest on
   LittleFS. On 2 MiB chips the manager goes directly to card selection.
 - **Install to Kunai Flash** is available on 4, 8 and 16 MiB chips. It
-  stores the full image with its settings in `/KUNAIGC/ipl-v1.cfg` and
-  boots without a card. Installation needs room for a new copy plus
+  stores the full image, encrypted or not as selected, with its settings
+  in `/KUNAIGC/ipl-v1.cfg` and boots without a card. Installation needs room for a new copy plus
   filesystem overhead while the previous default remains in place.
   KunaiLoader reads back and compares the staged file before replacing
   the default. Keep power on throughout the write and verification.

@@ -54,6 +54,45 @@ static u8 tint_cb[256], tint_cr[256];
 
 int ui_theme(void) { return theme; }
 
+// Approximate shell colors. Nintendo's console colors, then common
+// replacement shells.
+const ThemePreset theme_presets[2][THEME_PRESETS] = {
+    {{"Indigo", 0x4f3f8f},
+     {"Jet Black", 0x202022},
+     {"Platinum", 0xc4c6ca},
+     {"Spice", 0xf0801c},
+     {"Emerald Blue", 0x1f9e9a},
+     {"Starlight Gold", 0xc8a45a},
+     {"Symphonic Green", 0x8cc7a6}},
+    {{"Atomic Purple", 0x7a4fc2},
+     {"Clear Blue", 0x2f7fe0},
+     {"Clear Red", 0xe0383c},
+     {"Clear Green", 0x35b85a},
+     {"Glacier", 0x9ed8f2},
+     {"Pink", 0xf27db4},
+     {"Glow", 0xc6f25a}}};
+
+int ui_theme_preset(ThemeStyle style, int rgb)
+{
+    if (style != STYLE_GAMECUBE && style != STYLE_AFTERMARKET)
+        return -1;
+    for (int i = 0; i < THEME_PRESETS; ++i)
+        if (theme_presets[style - STYLE_GAMECUBE][i].rgb == rgb)
+            return i;
+    return -1;
+}
+
+ThemeStyle ui_theme_style(int menu, int console)
+{
+    if (menu < 0)
+        return STYLE_ORIGINAL;
+    if (menu == console && ui_theme_preset(STYLE_GAMECUBE, menu) >= 0)
+        return STYLE_GAMECUBE;
+    if (menu == console && ui_theme_preset(STYLE_AFTERMARKET, menu) >= 0)
+        return STYLE_AFTERMARKET;
+    return STYLE_CUSTOM;
+}
+
 // Use the same limited-range BT.601 conversion as the asset packer.
 static Color rgb_color(int rgb)
 {
@@ -101,6 +140,49 @@ void ui_set_theme(int rgb)
     }
 }
 
+// The console artwork is a shaded indigo GameCube. Its shell is the bluish
+// part. Grey panels, ports and the lid have neutral chroma. Recoloring moves
+// shell chroma to the target and shifts luminance around the indigo mean,
+// so black and platinum shells keep their shading.
+enum { SHELL_LUMA = 80 };
+static int console = -1;
+static Color shell;
+static u8 shell_y[256];
+static u16 shell_weight[256];
+
+int ui_console(void) { return console; }
+
+void ui_set_console(int rgb)
+{
+    console = rgb < 0 || rgb > 0xffffff ? -1 : rgb;
+    if (console < 0)
+        return;
+    shell = rgb_color(console);
+    // Dark shells compress the shading, bright ones keep it.
+    int contrast = shell.y * 256 / SHELL_LUMA;
+    contrast = contrast < 128 ? 128 : contrast > 256 ? 256 : contrast;
+    for (int i = 0; i < 256; ++i) {
+        int y = shell.y + (i - SHELL_LUMA) * contrast / 256;
+        shell_y[i] = y < 16 ? 16 : y > 235 ? 235 : y;
+        int weight = (i - 134) * 256 / 14;
+        shell_weight[i] = weight < 0 ? 0 : weight > 256 ? 256 : weight;
+    }
+}
+
+// Applied after copy_art. Pixels identical to the background stay themed.
+static void paint_shell(u8 *dst, const u8 *src, const u8 *background, size_t size)
+{
+    for (size_t i = 0; i < size; i += 4) {
+        int w = shell_weight[src[i + 1]];
+        if (!w || !memcmp(src + i, background + i, 4))
+            continue;
+        dst[i] = src[i] + (shell_y[src[i]] - src[i]) * w / 256;
+        dst[i + 2] = src[i + 2] + (shell_y[src[i + 2]] - src[i + 2]) * w / 256;
+        dst[i + 1] += (shell.cb - dst[i + 1]) * w / 256;
+        dst[i + 3] += (shell.cr - dst[i + 3]) * w / 256;
+    }
+}
+
 static void copy_art(u8 *dst, const u8 *src, size_t size)
 {
     if (theme < 0) {
@@ -118,6 +200,7 @@ static void copy_art(u8 *dst, const u8 *src, size_t size)
 void ui_init(GXRModeObj *mode)
 {
     ui_set_theme(-1);
+    ui_set_console(-1);
     video = mode;
     back = __xfb_back;
 }
@@ -339,60 +422,85 @@ void ui_options(const char *x, const char *y, const char *note)
         text(left, 390, 600 - left, SMALL, palette.muted, note);
 }
 
+// Centered between the footer rule (y 408-409) and the bottom of the screen.
+enum { CONTROLS_Y = 444 };
+
 void ui_controls(const char *accept, const char *cancel, Navigation nav)
 {
     int x = 40;
     if (*accept)
-        x = prompt(x, 432, nav == NAV_CONFIRM ? BTN_START : BTN_A, accept);
+        x = prompt(x, CONTROLS_Y, nav == NAV_CONFIRM ? BTN_START : BTN_A, accept);
     if (*cancel)
-        prompt(x, 432, BTN_B, cancel);
+        prompt(x, CONTROLS_Y, BTN_B, cancel);
     if (nav == NAV_MOVE || nav == NAV_FILE || nav == NAV_PAGE || nav == NAV_EDIT) {
         const char *action = nav == NAV_FILE ? "File" : "Move";
         int right = 600;
         if (nav == NAV_PAGE || nav == NAV_EDIT) {
             const char *horizontal = nav == NAV_EDIT ? "Change" : "Page";
             int page = right - 37 - width(SMALL, horizontal);
-            prompt(page, 432, DP_HORIZONTAL, horizontal);
+            prompt(page, CONTROLS_Y, DP_HORIZONTAL, horizontal);
             right = page - 18;
         }
-        prompt(right - 37 - width(SMALL, action), 432, DP_VERTICAL, action);
+        prompt(right - 37 - width(SMALL, action), CONTROLS_Y, DP_VERTICAL, action);
     } else if (nav == NAV_MENU) {
-        prompt(600 - 37 - width(SMALL, "Menu"), 432, BTN_Z, "Menu");
+        prompt(600 - 37 - width(SMALL, "Menu"), CONTROLS_Y, BTN_Z, "Menu");
     }
 }
 
-void ui_theme_editor(unsigned channel, bool fine)
+void ui_theme_editor(ThemeStyle style, unsigned row, bool shell, bool fine)
 {
+    static const char *const styles[] = {"Original", "GameCube", "Aftermarket", "Custom"};
     static const char *const labels[] = {"Red", "Green", "Blue"};
-    int rgb = theme < 0 ? THEME_SEED : theme;
+    bool custom = style == STYLE_CUSTOM;
+    int menu = theme < 0 ? THEME_SEED : theme;
+    int rgb = custom && shell && console >= 0 ? console : menu;
     char hex[8];
     snprintf(hex, sizeof(hex), "#%06X", (unsigned)rgb);
-    ui_page("Theme color", theme < 0 ? "Original" : "Custom");
-    box(40, 146, 86, 46, 7, palette.muted);
-    box(42, 148, 82, 42, 5, rgb_color(rgb));
-    text(144, 169, 148, TITLE, palette.text, hex);
+    ui_page("Theme color", "");
+    box(40, 144, 86, 36, 7, palette.muted);
+    box(42, 146, 82, 32, 5, rgb_color(rgb));
+    text(144, 162, 148, TITLE, palette.text, hex);
     const Color samples[] = {palette.track, palette.shadow, palette.accent, palette.label,
                              palette.text};
     for (int i = 0; i < 5; ++i)
-        box(354 + i * 50, 152, 46, 34, 5, samples[i]);
-    for (unsigned i = 0; i < 3; ++i) {
-        int y = 206 + 49 * i, shift = 16 - 8 * i;
-        unsigned value = (rgb >> shift) & 255;
-        bool active = channel == i;
-        char number[4];
-        snprintf(number, sizeof(number), "%u", value);
-        item(40, y, 560, 40, active, NO_ICON, labels[i], number);
-        // Each bar previews the full range of one channel at the current values
-        // of the other two. One sample per chroma pair.
-        for (int x = 0; x < 360; x += 2) {
-            int sample = (rgb & ~(255 << shift)) | ((x * 255 / 358) << shift);
-            box(156 + x, y + 14, 2, 12, 0, rgb_color(sample));
+        box(354 + i * 50, 148, 46, 28, 5, samples[i]);
+    item(40, 188, 560, 32, row == 0, NO_ICON, "Style", styles[style]);
+    if (style == STYLE_ORIGINAL) {
+        text(40, 240, 560, SMALL, palette.muted, "KunaiLoader's own indigo and mint colors.");
+    } else if (!custom) {
+        const ThemePreset *presets = theme_presets[style - STYLE_GAMECUBE];
+        int current = ui_theme_preset(style, theme);
+        item(40, 224, 560, 32, row == 1, NO_ICON, "Console", current < 0 ? "" : presets[current].name);
+        for (int i = 0; i < THEME_PRESETS; ++i) {
+            int x = 40 + i * 80;
+            box(x, 266, 72, 52, 8, i == current ? palette.text : palette.track);
+            box(x + 4, 270, 64, 44, 6, rgb_color(presets[i].rgb));
         }
-        int x = 156 + 2 * (value * 179 / 255);
-        box(x - 4, y + 8, 10, 24, 4, palette.ink);
-        box(x - 2, y + 10, 6, 20, 3, palette.text);
+        text(40, 340, 560, SMALL, palette.muted, "The menu colors follow the console.");
+    } else {
+        const char *part = shell ? "Console" : "Menu";
+        item(40, 224, 560, 32, row == 1, NO_ICON, "Edit", part);
+        int x = (586 - width(SMALL, part) - 40) & ~1;
+        box(x - 2, 230, 32, 20, 5, row == 1 ? palette.ink : palette.muted);
+        box(x, 232, 28, 16, 4, rgb_color(rgb));
+        for (unsigned i = 0; i < 3; ++i) {
+            int y = 260 + 36 * i, shift = 16 - 8 * i;
+            unsigned value = (rgb >> shift) & 255;
+            char number[4];
+            snprintf(number, sizeof(number), "%u", value);
+            item(40, y, 560, 32, row == i + 2, NO_ICON, labels[i], number);
+            // Each bar previews the full range of one channel at the current
+            // values of the other two. One sample per chroma pair.
+            for (int x = 0; x < 360; x += 2) {
+                int sample = (rgb & ~(255 << shift)) | ((x * 255 / 358) << shift);
+                box(156 + x, y + 11, 2, 10, 0, rgb_color(sample));
+            }
+            int x = 156 + 2 * (value * 179 / 255);
+            box(x - 4, y + 5, 10, 22, 4, palette.ink);
+            box(x - 2, y + 7, 6, 18, 3, palette.text);
+        }
     }
-    ui_options("Original", fine ? "Step 1" : "Step 16", "Preview until saved");
+    ui_options("Original", custom ? (fine ? "Step 1" : "Step 16") : "", "Preview until saved");
     ui_controls("Save", "Cancel", NAV_EDIT);
 }
 
@@ -401,8 +509,13 @@ void ui_home(unsigned cursor, const char *app, const char *device)
     static const char *names[] = {"Launch", "Download packages", "Boot hotkeys", "Flash Manager",
                                   "System Tools"};
     begin();
-    for (int i = 0; i < SIDE; i++)
-        copy_art(frame + (101 + i) * STRIDE + 362 * 2, art.console + i * SIDE * 2, SIDE * 2);
+    for (int i = 0; i < SIDE; i++) {
+        u8 *dst = frame + (101 + i) * STRIDE + 362 * 2;
+        const u8 *src = art.console + i * SIDE * 2;
+        copy_art(dst, src, SIDE * 2);
+        if (console >= 0)
+            paint_shell(dst, src, art.background + (101 + i) * STRIDE + 362 * 2, SIDE * 2);
+    }
     text(40, 131, 260, SMALL, palette.label, "M A I N   M E N U");
     static const Icon icons[] = {PLAY, DOWNLOAD, PAD, CARD, CHIP};
     for (unsigned i = 0; i < HOME_ITEMS; i++)

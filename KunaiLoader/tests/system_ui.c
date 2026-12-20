@@ -31,19 +31,35 @@ static unsigned backup_count, write_count;
 static Sram current;
 static const Storage card = {.name = "MMCE A"};
 static IplTarget saved_target;
-static bool configured, missing, changed, unsupported, invalid_layout, capture_import;
+static bool configured, missing, changed, unsupported, invalid_layout, capture_import, scrambled;
 static unsigned settings_writes;
 
-// Stand in for a known retail image with a synthetic BS2 header. The
-// production allowlist and rejection of unknown data are tested in system.c.
-static const IplRevision *fixture_revision(const uint8_t *image, size_t size)
+// Stand in for a known retail image with a synthetic BS2 header, either in
+// the clear or scrambled like a raw ROM dump. The production allowlist and
+// rejection of unknown data are tested in system.c.
+static uint32_t fixture_bss(void) { return 0x812fffe0u + rom_revision(0x4F319F43)->bs2_size; }
+static bool fixture_header(const uint8_t *image)
+{
+    uint32_t bss = fixture_bss();
+    return !memcmp(image + 0x800, (uint8_t[]){bss >> 24, bss >> 16, bss >> 8, bss}, 4);
+}
+static const IplRevision *fixture_decode(uint8_t *image, size_t size, bool *encrypted)
 {
     assert(image && size == IPL_BYTES);
-    return unsupported ? NULL : rom_revision(0x4F319F43);
+    *encrypted = !fixture_header(image);
+    if (*encrypted)
+        ipl_descramble(image, 0, size);
+    if (unsupported || !fixture_header(image)) {
+        if (*encrypted)
+            ipl_descramble(image, 0, size);
+        *encrypted = false;
+        return NULL;
+    }
+    return rom_revision(0x4F319F43);
 }
-#define ipl_revision fixture_revision
+#define ipl_decode fixture_decode
 #include "../source/etc/ipl_boot.c"
-#undef ipl_revision
+#undef ipl_decode
 
 // Host test uses OpenSSL's SHA-256. The console links libsodium.
 extern unsigned char *SHA256(const unsigned char *, size_t, unsigned char *);
@@ -55,8 +71,17 @@ int crypto_hash_sha256(unsigned char *out, const unsigned char *in, unsigned lon
 const Storage *card_named(const char *name) { return !strcmp(name, card.name) ? &card : NULL; }
 void *allocate_dol(uint64_t size) { return malloc(size); }
 static int stored_rgb = -1;
-static bool theme_error;
-static unsigned theme_writes;
+static bool theme_error, console_error;
+static unsigned theme_writes, console_writes;
+static int stored_console = -1;
+const char *internal_set_console(int rgb)
+{
+    ++console_writes;
+    if (console_error)
+        return "Write failed";
+    stored_console = rgb;
+    return NULL;
+}
 const char *internal_set_theme(int rgb)
 {
     ++theme_writes;
@@ -67,30 +92,79 @@ const char *internal_set_theme(int rgb)
 }
 static void test_theme_editor(void)
 {
-    assert(ui_theme() == -1);
+    assert(ui_theme() == -1 && ui_console() == -1);
+    assert(ui_theme_style(-1, -1) == STYLE_ORIGINAL);
+    // Previewing a preset and cancelling keeps the original colors.
     keys = (u16[]){PAD_BUTTON_RIGHT, PAD_BUTTON_B, 0};
     edit_theme();
-    assert(!*keys && ui_theme() == -1 && !theme_writes);
-    keys = (u16[]){PAD_BUTTON_RIGHT, PAD_BUTTON_DOWN,  PAD_BUTTON_Y, PAD_BUTTON_LEFT,
-                   PAD_BUTTON_DOWN,  PAD_BUTTON_RIGHT, PAD_BUTTON_A, 0};
+    assert(!*keys && ui_theme() == -1 && ui_console() == -1 && !theme_writes && !console_writes);
+    // A preset shell sets the console and the menu: Indigo, then Jet Black.
+    keys = (u16[]){PAD_BUTTON_RIGHT, PAD_BUTTON_DOWN, PAD_BUTTON_RIGHT, PAD_BUTTON_A, 0};
     edit_theme();
-    assert(!*keys && stored_rgb == THEME_SEED + 0x100000 - 0x100 + 1);
-    assert(ui_theme() == stored_rgb && theme_writes == 1);
+    assert(!*keys && stored_rgb == 0x202022 && stored_console == 0x202022);
+    assert(ui_theme() == 0x202022 && ui_console() == 0x202022);
+    assert(theme_writes == 1 && console_writes == 1);
+    assert(ui_theme_style(stored_rgb, stored_console) == STYLE_GAMECUBE);
+    // A saved preset reopens in its style. Aftermarket wraps to its last shell.
+    keys = (u16[]){PAD_BUTTON_RIGHT, PAD_BUTTON_DOWN, PAD_BUTTON_LEFT, PAD_BUTTON_A, 0};
+    edit_theme();
+    assert(!*keys && stored_rgb == 0xc6f25a && stored_console == 0xc6f25a);
+    assert(theme_writes == 2 && console_writes == 2);
+    assert(ui_theme_style(stored_rgb, stored_console) == STYLE_AFTERMARKET);
+    // Custom starts from the preset. The console color is edited first.
+    keys = (u16[]){PAD_BUTTON_RIGHT, PAD_BUTTON_DOWN, PAD_BUTTON_DOWN, PAD_BUTTON_Y,
+                   PAD_BUTTON_LEFT,  PAD_BUTTON_A,    0};
+    edit_theme();
+    assert(!*keys && stored_console == 0xc5f25a && stored_rgb == 0xc6f25a);
+    assert(theme_writes == 2 && console_writes == 3);
+    assert(ui_theme_style(stored_rgb, stored_console) == STYLE_CUSTOM);
+    // Switch the bars to the menu color.
+    keys = (u16[]){PAD_BUTTON_DOWN, PAD_BUTTON_RIGHT, PAD_BUTTON_DOWN, PAD_BUTTON_DOWN,
+                   PAD_BUTTON_RIGHT, PAD_BUTTON_A, 0};
+    edit_theme();
+    assert(!*keys && stored_rgb == 0xc6ff5a && stored_console == 0xc5f25a);
+    assert(theme_writes == 3 && console_writes == 3);
     keys = (u16[]){PAD_BUTTON_X, PAD_BUTTON_B, 0};
     edit_theme();
-    assert(!*keys && ui_theme() == stored_rgb && theme_writes == 1);
+    assert(!*keys && ui_theme() == 0xc6ff5a && ui_console() == 0xc5f25a && theme_writes == 3);
     theme_error = true;
     keys = (u16[]){PAD_BUTTON_LEFT, PAD_BUTTON_A, PAD_BUTTON_B, 0};
     edit_theme();
-    assert(!*keys && ui_theme() == stored_rgb && theme_writes == 2);
+    assert(!*keys && ui_theme() == 0xc6ff5a && ui_console() == 0xc5f25a);
+    assert(theme_writes == 4 && console_writes == 3);
     theme_error = false;
+    // A failed console write restores the menu file as well.
+    console_error = true;
+    keys = (u16[]){PAD_BUTTON_LEFT, PAD_BUTTON_A, PAD_BUTTON_B, 0};
+    edit_theme();
+    assert(!*keys && ui_theme() == 0xc6ff5a && ui_console() == 0xc5f25a);
+    assert(stored_rgb == 0xc6ff5a && theme_writes == 6 && console_writes == 4);
+    console_error = false;
     keys = (u16[]){PAD_BUTTON_X, PAD_BUTTON_A, 0};
     edit_theme();
-    assert(!*keys && ui_theme() == -1 && stored_rgb == -1 && theme_writes == 3);
+    assert(!*keys && stored_rgb == -1 && stored_console == -1 && ui_console() == -1);
+    assert(theme_writes == 7 && console_writes == 5);
     keys = (u16[]){PAD_BUTTON_A, 0};
     edit_theme();
-    assert(!*keys && theme_writes == 3);
-    puts("Theme preview, fine adjustment, save, rollback and reset passed");
+    assert(!*keys && theme_writes == 7 && console_writes == 5);
+    // From the original colors, Custom starts at the seed menu and Indigo shell.
+    keys = (u16[]){PAD_BUTTON_LEFT, PAD_BUTTON_A, 0};
+    edit_theme();
+    assert(!*keys && stored_rgb == THEME_SEED && stored_console == 0x4f3f8f);
+    assert(theme_writes == 8 && console_writes == 6);
+    // A menu color saved without a console color opens as Custom.
+    ui_set_theme(0x123456);
+    ui_set_console(-1);
+    keys = (u16[]){PAD_BUTTON_B, 0};
+    edit_theme();
+    assert(!*keys && ui_theme() == 0x123456 && ui_console() == -1 && console_writes == 6);
+    keys = (u16[]){PAD_BUTTON_A, 0};
+    edit_theme();
+    assert(!*keys && stored_console == 0x123456 && console_writes == 7 && theme_writes == 8);
+    keys = (u16[]){PAD_BUTTON_X, PAD_BUTTON_A, 0};
+    edit_theme();
+    assert(!*keys && ui_theme() == -1 && ui_console() == -1);
+    puts("Theme presets, derived menus, custom console and menu, save, rollback and reset passed");
 }
 
 bool internal_ipl_target(IplTarget *target)
@@ -175,12 +249,14 @@ bool read_exact(DISC_INTERFACE *device, const char *path, void *out, size_t size
             return false;
         uint8_t *image = out;
         memset(image, 0, size);
-        uint32_t bss = 0x812fffe0u + rom_revision(0x4F319F43)->bs2_size;
+        uint32_t bss = fixture_bss();
         for (int i = 0; i < 4; ++i)
             image[0x800 + i] = bss >> (24 - 8 * i);
         if (invalid_layout)
             image[0x804] = 0xff;
         image[size - 1] = changed;
+        if (scrambled)
+            ipl_descramble(image, 0, size);
         return true;
     }
     assert(!device && !strcmp(path, "/sram.bin") && size == SRAM_BYTES);
@@ -206,6 +282,7 @@ bool confirm(const char *title, const char *detail)
         assert(strstr(detail, "PAL 1.0") && strstr(detail, "Europe / Australia"));
         assert(strstr(detail, "Boot code verified") && strstr(detail, "CRC32"));
         assert(strstr(detail, "SHA-256") && strstr(detail, "/ipl/pal.bin"));
+        assert(strstr(detail, scrambled ? "Encrypted" : "Decrypted"));
         if (capture_import) {
             FILE *f = fopen("build/gui-ipl-import.yuv", "wb");
             assert(f && fwrite(front, 1, 480 * STRIDE, f) == 480 * STRIDE);
@@ -244,18 +321,32 @@ int main(int argc, char **argv)
     changed = false;
     missing = true;
     assert(!try_default_ipl() && !pending_ipl);
-    const IplRevision *revision;
+    LoadedIpl loaded;
     IplTarget source = saved_target;
-    assert(strstr(load_plain_ipl(&source, false, &revision, &image), "Cannot read"));
-    assert(!image && !revision);
+    assert(strstr(load_ipl(&source, false, &loaded), "Cannot read"));
+    assert(!loaded.image && !loaded.revision);
     missing = false;
     invalid_layout = true;
-    assert(strstr(load_plain_ipl(&source, false, &revision, &image), "memory layout"));
-    assert(!image && !revision);
+    assert(strstr(load_ipl(&source, false, &loaded), "memory layout"));
+    assert(!loaded.image && !loaded.revision);
     invalid_layout = false;
     unsupported = true;
-    assert(strstr(load_plain_ipl(&source, false, &revision, &image), "Unknown or damaged"));
-    assert(!image && !revision);
+    assert(strstr(load_ipl(&source, false, &loaded), "Unknown or damaged"));
+    assert(!loaded.image && !loaded.revision);
+    scrambled = true;
+    assert(strstr(load_ipl(&source, false, &loaded), "Unknown or damaged"));
+    unsupported = false;
+    // A raw ROM dump is descrambled, but its checksums describe the file.
+    uint8_t *file = malloc(IPL_BYTES);
+    assert(file && read_exact(NULL, "/ipl/pal.bin", file, IPL_BYTES));
+    assert(!load_ipl(&source, false, &loaded) && loaded.encrypted && loaded.revision);
+    assert(fixture_header(loaded.image) && loaded.crc == crc32(0, file, IPL_BYTES));
+    free(loaded.image);
+    scrambled = false;
+    assert(!load_ipl(&source, false, &loaded) && !loaded.encrypted);
+    assert(loaded.crc != crc32(0, file, IPL_BYTES));
+    free(loaded.image);
+    unsupported = true;
     keys = (u16[]){PAD_BUTTON_UP, PAD_BUTTON_UP, PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_B, 0};
     assert(!ipl_menu() && !*keys && settings_writes == 1);
     assert(!try_default_ipl() && !pending_ipl);
@@ -284,7 +375,25 @@ int main(int argc, char **argv)
     missing = false;
     keys = (u16[]){PAD_BUTTON_UP, PAD_BUTTON_A, PAD_BUTTON_START, PAD_BUTTON_B, PAD_BUTTON_B, 0};
     assert(!ipl_menu() && !*keys && !configured && settings_writes == 3 && !try_default_ipl());
-    puts("Default IPL selection, cancellation, digest mismatch, missing media and clearing passed");
+    // Kunai Flash keeps the original encrypted bytes and decrypts them at boot.
+    scrambled = true;
+    keys = (u16[]){PAD_BUTTON_UP,   PAD_BUTTON_UP, PAD_BUTTON_A,
+                   PAD_BUTTON_DOWN, PAD_BUTTON_A,  PAD_BUTTON_START,
+                   PAD_BUTTON_B,    PAD_BUTTON_B,  0};
+    assert(!ipl_menu() && !*keys && configured && settings_writes == 4);
+    assert(!memcmp(installed_image, file, IPL_BYTES));
+    assert(!strcmp(preview_ipl(app), IPL_FLASH_DEVICE) && !strcmp(app, "IPL PAL 1.0"));
+    image = try_default_ipl();
+    assert(image && pending_ipl && fixture_header(image));
+    free(image);
+    keys = (u16[]){PAD_BUTTON_UP, PAD_BUTTON_UP, PAD_BUTTON_UP, PAD_BUTTON_A, PAD_BUTTON_START, 0};
+    image = ipl_menu();
+    assert(image && !*keys && pending_ipl && fixture_header(image));
+    free(image);
+    scrambled = false;
+    free(file);
+    puts("Default IPL selection, cancellation, digest mismatch, missing media, encrypted dumps and "
+         "clearing passed");
     current.bytes[19] = 5;
     sram_checksum(&current);
     keys = (u16[]){PAD_BUTTON_RIGHT, PAD_BUTTON_B, 0};

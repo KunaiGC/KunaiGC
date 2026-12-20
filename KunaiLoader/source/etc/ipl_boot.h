@@ -2,7 +2,13 @@
 #include "internal.h"
 #include "system_data.h"
 
-const char *load_plain_ipl(IplTarget *target, bool pinned, const IplRevision **revision,
-                           void **out);
+typedef struct {
+    const IplRevision *revision;
+    void *image;    // Decrypted 2 MiB image
+    uint32_t crc;   // CRC32 of the file as stored
+    bool encrypted; // Raw ROM dump, descrambled in memory
+} LoadedIpl;
+
+const char *load_ipl(IplTarget *target, bool pinned, LoadedIpl *out);
 void *default_ipl(const IplRevision **revision);
 const char *preview_ipl(BootPath app);

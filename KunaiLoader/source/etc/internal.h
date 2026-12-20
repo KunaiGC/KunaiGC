@@ -4,6 +4,9 @@
 // A 24-bit RGB value, or -1 for the original artwork and palette.
 int internal_theme(void);
 const char *internal_set_theme(int rgb);
+// Console shell color in 24-bit RGB, or -1 to follow the menu theme.
+int internal_console(void);
+const char *internal_set_console(int rgb);
 bool internal_list(const char *dir, unsigned page, DolPage *out);
 bool internal_keys(KeyMap *map);
 const char *internal_set_key(unsigned key, const char *path);

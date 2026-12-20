@@ -164,15 +164,15 @@ static const char *store_setting(const char *target, const void *data, size_t le
     return NULL;
 }
 
-static const char theme_file[] = "/KUNAIGC/theme.rgb";
+static const char theme_file[] = "/KUNAIGC/theme.rgb", console_file[] = "/KUNAIGC/console.rgb";
 
-int internal_theme(void)
+static int read_rgb(const char *path)
 {
     if (!mount_flash())
         return -1;
     lfs_file_t file;
     int rgb = -1;
-    if (!lfs_file_open(&lfs, &file, theme_file, LFS_O_RDONLY)) {
+    if (!lfs_file_open(&lfs, &file, path, LFS_O_RDONLY)) {
         uint8_t bytes[3];
         bool ok = lfs_file_size(&lfs, &file) == sizeof(bytes) &&
                   lfs_file_read(&lfs, &file, bytes, sizeof(bytes)) == sizeof(bytes);
@@ -183,7 +183,8 @@ int internal_theme(void)
     return rgb;
 }
 
-const char *internal_set_theme(int rgb)
+// -1 removes the file.
+static const char *write_rgb(const char *path, int rgb)
 {
     if (rgb < -1 || rgb > 0xffffff)
         return "Invalid theme color.";
@@ -195,10 +196,15 @@ const char *internal_set_theme(int rgb)
         bytes[1] = rgb >> 8;
         bytes[2] = rgb;
     }
-    const char *error = store_setting(theme_file, rgb < 0 ? NULL : bytes, sizeof(bytes));
+    const char *error = store_setting(path, rgb < 0 ? NULL : bytes, sizeof(bytes));
     lfs_unmount(&lfs);
     return error;
 }
+
+int internal_theme(void) { return read_rgb(theme_file); }
+const char *internal_set_theme(int rgb) { return write_rgb(theme_file, rgb); }
+int internal_console(void) { return read_rgb(console_file); }
+const char *internal_set_console(int rgb) { return write_rgb(console_file, rgb); }
 
 const char *internal_set_key(unsigned key, const char *path)
 {

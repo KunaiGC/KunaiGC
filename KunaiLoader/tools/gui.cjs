@@ -130,8 +130,8 @@ async function pack() {
   bg.addColorStop(0,'#302560'); bg.addColorStop(1,'#111029');
   c.fillStyle=bg; c.fillRect(0,0,640,480);
   c.fillStyle='#494467'; c.fillRect(40,81,560,2); c.fillRect(40,408,560,2);
-  mark(c,40,31,102);
-  c.save(); c.transform(1,0,-.17,1,155,56); c.font='bold 26px Kunai';
+  mark(c,40,34,86);
+  c.save(); c.transform(1,0,-.17,1,137,55); c.font='bold 22px Kunai';
   c.fillStyle='#f6f5ff'; c.fillText('Kunai',0,0); c.fillStyle='#b8acff';
   c.fillText('Loader',c.measureText('Kunai').width,0); c.restore();
   const blocks=[yuv(c,0,0,640,480)];

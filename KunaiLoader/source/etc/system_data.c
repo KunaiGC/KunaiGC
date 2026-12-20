@@ -82,7 +82,7 @@ bool sram_edit(Sram *s, unsigned field, int delta)
     return true;
 }
 
-// Retail ROM CRCs from Dolphin Boot.cpp. Plain BS2 length (including its
+// Retail ROM CRCs from Dolphin Boot.cpp. Decrypted BS2 length (including its
 // 32-byte header) and XXH3 identifiers from Swiss source/nkit.c.
 static const IplRevision revisions[] = {
     {"NTSC 1.0", NTSC_TV, 0x6DAC1F2A, 1435200, 0x527D965731D24BEDULL},
@@ -113,6 +113,71 @@ const IplRevision *ipl_revision(const uint8_t *image, size_t size)
             return r;
     }
     return NULL;
+}
+
+// Bootrom descrambler reversed by segher, ported from Swiss
+// (cube/swiss/source/devices/system/deviceHandler-SYS.c).
+// Copyright 2008 Segher Boessenkool <segher@kernel.crashing.org>
+// The ROM XORs bytes 0x100..0x1AFEFF with a fixed keystream; the copyright
+// banner and fonts are stored in the clear. XOR makes this its own inverse.
+// data holds the ROM bytes starting at offset.
+enum { SCRAMBLE_START = 0x100, SCRAMBLE_END = 0x1aff00 };
+void ipl_descramble(uint8_t *data, size_t offset, size_t length)
+{
+    uint16_t t = 0x2953, u = 0xd9c2, v = 0x3ff1;
+    uint8_t x = 1;
+    if (offset >= SCRAMBLE_END)
+        return;
+    size_t end = length > SCRAMBLE_END - offset ? SCRAMBLE_END : offset + length;
+    for (size_t pos = SCRAMBLE_START; pos < end; ++pos) {
+        uint8_t acc = 0;
+        for (int bit = 0; bit < 8; ++bit) {
+            unsigned t0 = t & 1, t1 = t >> 1 & 1, u0 = u & 1, u1 = u >> 1 & 1, v0 = v & 1;
+            x ^= t1 ^ v0 ^ (u0 | u1) ^ ((t0 ^ u1 ^ v0) & (t0 ^ u0));
+            if (t0 == u0) {
+                v >>= 1;
+                if (v0)
+                    v ^= 0xb3d0;
+            }
+            if (!t0) {
+                u >>= 1;
+                if (u0)
+                    u ^= 0xfb10;
+            }
+            t >>= 1;
+            if (t0)
+                t ^= 0xa740;
+            acc = acc << 1 | x;
+        }
+        if (pos >= offset)
+            data[pos - offset] ^= acc;
+    }
+}
+
+// Accept decrypted images and raw ROM dumps such as Swiss ipl.bin. A raw dump
+// is descrambled in place. On failure the image is left unchanged.
+const IplRevision *ipl_decode(uint8_t *image, size_t size, bool *encrypted)
+{
+    *encrypted = false;
+    const IplRevision *rev = ipl_revision(image, size);
+    if (rev || !image || size != IPL_BYTES)
+        return rev;
+    // Check the BS2 header first to reject unrelated files quickly.
+    uint8_t header[4];
+    memcpy(header, image + HEADER, sizeof(header));
+    ipl_descramble(header, HEADER, sizeof(header));
+    bool known = false;
+    for (unsigned i = 0; i < sizeof(revisions) / sizeof(*revisions); ++i)
+        known |= get32(header) == BASE + revisions[i].bs2_size;
+    if (!known)
+        return NULL;
+    ipl_descramble(image, 0, size);
+    if (!(rev = ipl_revision(image, size))) {
+        ipl_descramble(image, 0, size);
+        return NULL;
+    }
+    *encrypted = true;
+    return rev;
 }
 
 // Validate the memory layout without modifying the image being imported.

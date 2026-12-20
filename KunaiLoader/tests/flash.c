@@ -239,7 +239,14 @@ int main(void)
     assert(!lfs_unmount(&lfs) && internal_theme() == -1);
     assert(!internal_set_theme(0xffffff) && internal_theme() == 0xffffff);
     assert(!internal_set_theme(-1) && internal_theme() == -1);
-    puts("LittleFS theme persistence, invalid file, write failure and reset passed");
+    // The console shell color is stored separately from the menu theme.
+    assert(internal_console() == -1);
+    assert(!internal_set_console(0x202022) && internal_console() == 0x202022);
+    assert(internal_theme() == -1 && internal_set_console(-2) && internal_console() == 0x202022);
+    assert(!internal_set_theme(0x4f3f8f) && internal_console() == 0x202022);
+    assert(!internal_set_console(-1) && internal_console() == -1 && internal_theme() == 0x4f3f8f);
+    assert(!internal_set_theme(-1));
+    puts("LittleFS theme and console persistence, invalid file, write failure and reset passed");
     test_distribution();
     test_ipl_install();
     puts("Flash capacity, deletion, hotkey cleanup and staged loader update passed");

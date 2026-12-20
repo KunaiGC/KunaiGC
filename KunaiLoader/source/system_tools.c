@@ -203,6 +203,10 @@ static void inspect_rom(bool dump)
     uint8_t digest[32];
     char hash[65], detail[420];
     crypto_hash_sha256(digest, image, IPL_BYTES);
+    // Unknown ROM CRC, for example a modchip ROM: identify the boot code.
+    bool encrypted;
+    if (!rev)
+        rev = ipl_decode(image, IPL_BYTES, &encrypted);
     free(image);
     format_sha256(hash, digest);
     snprintf(detail, sizeof(detail), "%s    2 MiB    CRC32 %08X\n\nSHA-256\n%.32s\n%s\n\n%s",
@@ -225,15 +229,16 @@ static void *boot_image(bool assign, bool installed)
             return NULL;
         install = choice == 1;
     }
-    const Storage *card = select_card(assign ? "Set default IPL" : "Boot plain IPL", false);
+    const Storage *card = select_card(assign ? "Set default IPL" : "Boot IPL", false);
     IplTarget target = {0};
     if (!card || !select_backup(card, target.path, IPL_BYTES))
         return NULL;
     snprintf(target.device, sizeof(target.device), "%s", card->name);
     ui_busy("Checking IPL", target.path);
-    const IplRevision *rev;
-    void *image;
-    const char *failure = load_plain_ipl(&target, false, &rev, &image);
+    LoadedIpl ipl;
+    const char *failure = load_ipl(&target, false, &ipl);
+    const IplRevision *rev = ipl.revision;
+    void *image = ipl.image;
     if (failure) {
         report("IPL import failed", failure);
         return NULL;
@@ -250,9 +255,10 @@ static void *boot_image(bool assign, bool installed)
                          : assign ? "Boot from this card. Hold Z for the menu."
                                   : "RAM boot can change SRAM or leave the screen blank.";
     snprintf(info, sizeof(info),
-             "%s    %s    2 MiB\nBoot code verified    CRC32 %08X\n\n"
+             "%s    %s    %s\nBoot code verified    CRC32 %08X\n\n"
              "SHA-256\n%.32s\n%s\n\n%s%s\n%s",
-             rev->name, ipl_regions[rev->tv], (unsigned)crc32(0, image, IPL_BYTES), hash, hash + 32,
+             rev->name, ipl_regions[rev->tv], ipl.encrypted ? "Encrypted" : "Decrypted",
+             (unsigned)ipl.crc, hash, hash + 32,
              action, assign && installed ? "\nReplaces the installed IPL." : "", source);
     if (!confirm(install  ? "Install default IPL?"
                  : assign ? "Set as default IPL?"
@@ -263,6 +269,9 @@ static void *boot_image(bool assign, bool installed)
     }
     if (assign) {
         ui_busy("Saving default IPL", "Keep power on.");
+        // Store the original bytes so the saved digest matches at boot.
+        if (install && ipl.encrypted)
+            ipl_descramble(image, 0, IPL_BYTES);
         const char *error =
             install ? internal_install_ipl(&target, image) : internal_set_ipl(&target);
         free(image);
@@ -282,7 +291,7 @@ static void *boot_image(bool assign, bool installed)
 static void *ipl_menu(void)
 {
     static const char *const items[] = {"Inspect original IPL", "Backup original IPL",
-                                        "Boot plain IPL once", "Set default IPL",
+                                        "Boot IPL once", "Set default IPL",
                                         "Clear default IPL"};
     unsigned pos = 0;
     for (;;) {
@@ -298,7 +307,7 @@ static void *ipl_menu(void)
                                  : CARD,
                         items[i], i == 3 ? (active ? target.device : "Off") : "");
             ui_hint(0, active ? target.path : "No default IPL. Normal DOL boot is active.");
-            ui_hint(1, "Use a plain 2 MiB image. Hold Z at startup to change the default.");
+            ui_hint(1, "Encrypted or decrypted 2 MiB image. Hold Z to change the default.");
             ui_controls("Open", "Back", NAV_MOVE);
             u16 keys = ui_wait();
             if (keys & PAD_BUTTON_B)
@@ -383,42 +392,87 @@ static void system_info(void)
     report("System Information", detail);
 }
 
+static void set_colors(int menu, int console)
+{
+    ui_set_theme(menu);
+    ui_set_console(console);
+}
+
 static void edit_theme(void)
 {
-    int saved = ui_theme();
-    unsigned channel = 0;
-    bool fine = false;
+    int saved = ui_theme(), saved_console = ui_console();
+    ThemeStyle style = ui_theme_style(saved, saved_console);
+    // A custom menu saved before console colors existed: start the console
+    // from the menu color.
+    if (style == STYLE_CUSTOM && saved_console < 0)
+        ui_set_console(saved);
+    unsigned row = 0;
+    bool shell = true, fine = false;
     for (;;) {
-        ui_theme_editor(channel, fine);
+        ui_theme_editor(style, row, shell, fine);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B) {
-            ui_set_theme(saved);
+            set_colors(saved, saved_console);
             return;
         }
         if (keys & PAD_BUTTON_A) {
-            if (saved != ui_theme()) {
-                const char *error = internal_set_theme(ui_theme());
+            const char *error = NULL;
+            bool menu_written = false;
+            if (saved != ui_theme())
+                menu_written = !(error = internal_set_theme(ui_theme()));
+            if (!error && saved_console != ui_console())
+                error = internal_set_console(ui_console());
+            // Keep the pair consistent: undo the menu color if the console failed.
+            if (error && menu_written)
+                internal_set_theme(saved);
+            if (saved != ui_theme() || saved_console != ui_console())
                 refresh_flash();
-                if (error) {
-                    ui_set_theme(saved);
-                    message(error);
-                }
+            if (error) {
+                set_colors(saved, saved_console);
+                message(error);
             }
             return;
         }
-        channel = ui_move(channel, 3, keys);
-        if (keys & PAD_BUTTON_X)
-            ui_set_theme(-1);
-        else if (keys & PAD_BUTTON_Y)
-            fine = !fine;
-        else if (keys & (PAD_BUTTON_LEFT | PAD_BUTTON_RIGHT)) {
-            int rgb = ui_theme() < 0 ? THEME_SEED : ui_theme();
-            int shift = 16 - 8*channel;
+        unsigned rows = style == STYLE_ORIGINAL ? 1 : style == STYLE_CUSTOM ? 5 : 2;
+        row = ui_move(row, rows, keys);
+        int step = keys & PAD_BUTTON_RIGHT ? 1 : keys & PAD_BUTTON_LEFT ? -1 : 0;
+        if (keys & PAD_BUTTON_X) {
+            set_colors(-1, -1);
+            style = STYLE_ORIGINAL;
+            row = 0;
+        } else if (keys & PAD_BUTTON_Y) {
+            fine = style == STYLE_CUSTOM && !fine;
+        } else if (step && !row) {
+            style = (style + STYLE_COUNT + step) % STYLE_COUNT;
+            if (style == STYLE_ORIGINAL) {
+                set_colors(-1, -1);
+            } else if (style == STYLE_CUSTOM) {
+                // Start from the colors shown. The original artwork is closest
+                // to the Indigo shell.
+                int menu = ui_theme() < 0 ? THEME_SEED : ui_theme();
+                set_colors(menu, ui_console() < 0 ? theme_presets[0][0].rgb : ui_console());
+            } else if (ui_theme_style(ui_theme(), ui_console()) != style) {
+                int rgb = theme_presets[style - STYLE_GAMECUBE][0].rgb;
+                set_colors(rgb, rgb);
+            }
+        } else if (step && style != STYLE_CUSTOM) {
+            int i = ui_theme_preset(style, ui_theme());
+            i = (i + THEME_PRESETS + step) % THEME_PRESETS;
+            int rgb = theme_presets[style - STYLE_GAMECUBE][i].rgb;
+            set_colors(rgb, rgb);
+        } else if (step && row == 1) {
+            shell = !shell;
+        } else if (step) {
+            int rgb = shell ? ui_console() : ui_theme();
+            int shift = 16 - 8 * (row - 2);
             int value = (rgb >> shift) & 255;
-            int delta = fine ? 1 : 16;
-            value += keys & PAD_BUTTON_RIGHT ? delta : -delta;
+            value += step * (fine ? 1 : 16);
             value = value < 0 ? 0 : value > 255 ? 255 : value;
-            ui_set_theme((rgb & ~(255 << shift)) | (value << shift));
+            rgb = (rgb & ~(255 << shift)) | (value << shift);
+            if (shell)
+                ui_set_console(rgb);
+            else
+                ui_set_theme(rgb);
         }
     }
 }

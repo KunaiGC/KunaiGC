@@ -131,6 +131,38 @@ int main(void)
     memset(image + 0x804, 0, 4);
     assert(wrap_bs2(image, IPL_BYTES, rev));
     assert(!memcmp(image + 0xe0, (u8[]){0x81, 0x30, 0, 0}, 4));
+    // Keystream of the Swiss port, checked against Swiss on a retail ROM dump.
+    memset(image, 0, IPL_BYTES);
+    ipl_descramble(image, 0, IPL_BYTES);
+    assert(!memcmp(image + 0x100, (u8[]){0x89, 0x7e, 0x47, 0x7f, 0xf4, 0x42, 0x3f, 0xe2}, 8));
+    assert(!memcmp(image + 0x1afefc, (u8[]){0xd5, 0xf5, 0xd1, 0x3b}, 4));
+    for (unsigned i = 0; i < 0x100; ++i)
+        assert(!image[i]);
+    for (unsigned i = 0x1aff00; i < IPL_BYTES; ++i)
+        assert(!image[i]);
+    u8 window[24] = {0};
+    ipl_descramble(window, 0xf8, sizeof(window));
+    assert(!memcmp(window + 8, image + 0x100, 16) && !window[0] && !window[7]);
+    ipl_descramble(window, 0xf8, sizeof(window));
+    assert(!memcmp(window, (u8[24]){0}, sizeof(window)));
+    ipl_descramble(window, 0x1afef8, sizeof(window));
+    assert(!memcmp(window, image + 0x1afef8, sizeof(window)));
+    // A scrambled header for a known BS2 length that fails the hash stays untouched.
+    memset(image, 0x5a, IPL_BYTES);
+    for (int i = 0; i < 4; ++i)
+        image[0x800 + i] = bss >> (24 - 8 * i);
+    ipl_descramble(image, 0, IPL_BYTES);
+    u8 *copy = malloc(IPL_BYTES);
+    assert(copy);
+    memcpy(copy, image, IPL_BYTES);
+    bool encrypted = true;
+    assert(!ipl_decode(image, IPL_BYTES, &encrypted) && !encrypted);
+    assert(!memcmp(image, copy, IPL_BYTES));
+    image[0x800] ^= 0x40;
+    assert(!ipl_decode(image, IPL_BYTES, &encrypted) && !encrypted);
+    assert(!ipl_decode(image, IPL_BYTES - 1, &encrypted) && !encrypted);
+    free(copy);
     free(image);
-    puts("SRAM checksums, editing, readback, EXI errors, IPL rejection and BS2 relocation passed");
+    puts("SRAM checksums, editing, readback, EXI errors, IPL rejection, descrambling and BS2 "
+         "relocation passed");
 }

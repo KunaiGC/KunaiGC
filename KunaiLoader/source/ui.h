@@ -28,10 +28,27 @@ typedef enum {
 } Icon;
 
 void ui_init(GXRModeObj *mode);
-enum { THEME_SEED = 0x7bf0d6 };
+enum { THEME_SEED = 0x7bf0d6, THEME_PRESETS = 7 };
+typedef enum { STYLE_ORIGINAL, STYLE_GAMECUBE, STYLE_AFTERMARKET, STYLE_CUSTOM, STYLE_COUNT } ThemeStyle;
+typedef struct {
+    const char *name;
+    int rgb;
+} ThemePreset;
+// Presets of STYLE_GAMECUBE and STYLE_AFTERMARKET, in that order.
+extern const ThemePreset theme_presets[2][THEME_PRESETS];
 int ui_theme(void);
 void ui_set_theme(int rgb);
-void ui_theme_editor(unsigned channel, bool fine);
+// A preset sets the console shell and derives the menu from the same color.
+// Custom has separate console and menu colors.
+ThemeStyle ui_theme_style(int menu, int console);
+int ui_theme_preset(ThemeStyle style, int rgb);
+// Shell color of the console artwork, or -1 to tint it with the menu.
+int ui_console(void);
+void ui_set_console(int rgb);
+// Row 0 selects the style. A preset style uses row 1 for its shell. Custom
+// row 1 picks the console or menu color, and rows 2-4 edit its red, green
+// and blue.
+void ui_theme_editor(ThemeStyle style, unsigned row, bool shell, bool fine);
 void ui_flash(unsigned free_kib, unsigned total_kib);
 void ui_status(const char *device, bool online);
 void ui_home(unsigned cursor, const char *app, const char *device);

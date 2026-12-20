@@ -117,6 +117,7 @@ int internal_theme(void)
     ++theme_reads;
     return 0x0210ff;
 }
+int internal_console(void) { return 0x202022; }
 const char *internal_delete(const char *path)
 {
     assert(!strcmp(path, "/Swiss.dol"));
@@ -149,8 +150,9 @@ int main(int argc, char **argv)
     ui_init(&mode);
     assert(!theme_reads);
     refresh_flash();
-    assert(ui_theme() == 0x0210ff && theme_reads == 1);
+    assert(ui_theme() == 0x0210ff && ui_console() == 0x202022 && theme_reads == 1);
     ui_set_theme(-1);
+    ui_set_console(-1);
     refresh_flash();
     assert(ui_theme() == -1 && theme_reads == 1);
     script = (u16[]){PAD_BUTTON_A, PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_B, 0};
