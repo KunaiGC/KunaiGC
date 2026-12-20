@@ -40,3 +40,4 @@ const char *install_key(DISC_INTERFACE *device, const char *path, const Bundle *
 void *load_selected(DISC_INTERFACE *device, const char *path);
 bool default_path(DISC_INTERFACE *device, BootPath path);
 const char *boot_preview(BootPath app);
+bool valid_dol_path(const char *path);

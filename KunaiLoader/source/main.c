@@ -7,7 +7,7 @@
 #include <unistd.h>
 #include <ogc/usbgecko.h>
 #include <ogc/system.h>
-#include "etc/ffshim.h"
+#include "etc/internal.h"
 #include "etc/stub.h"
 #include "packages/catalog.h"
 #include "kunaigc/kunaigc.h"
@@ -161,26 +161,6 @@ static void *draw_menu(void)
     }
 }
 
-static void *load_swiss(void)
-{
-    void *payload = NULL;
-    if (!mount_flash())
-        return NULL;
-    if (lfs_file_open(&lfs, &lfs_file, "swiss.dol", LFS_O_RDONLY) == 0) {
-        lfs_soff_t size = lfs_file_size(&lfs, &lfs_file);
-        if (size > 0)
-            payload = allocate_dol(size);
-        if (payload && (lfs_file_read(&lfs, &lfs_file, payload, size) != size ||
-                        !valid_boot_header(payload, size))) {
-            free(payload);
-            payload = NULL;
-        }
-        lfs_file_close(&lfs, &lfs_file);
-    }
-    lfs_unmount(&lfs);
-    return payload;
-}
-
 // get_io_gcsd*() starts libogc2's exclusive MMCE driver automatically.
 // Use the SD-only interfaces so the memory card remains available.
 #pragma GCC diagnostic push
@@ -194,7 +174,9 @@ static void *find_payload(u16 buttons)
             break;
         }
     }
-    void *dol = buttons & PAD_BUTTON_START ? load_swiss() : NULL;
+    void *dol = buttons & PAD_BUTTON_START ? internal_load("/swiss.dol") : NULL;
+    if (!dol)
+        dol = internal_boot(key);
     if (!dol)
         dol = load_usb(EXI_CHANNEL_1);
     if (!dol)

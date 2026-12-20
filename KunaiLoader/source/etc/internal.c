@@ -1,0 +1,167 @@
+#include "internal.h"
+#include "dol.h"
+#include "../kunaigc/kunaigc.h"
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+static bool allowed(const char *path)
+{
+    return valid_dol_path(path) && strcasecmp(path, "/KunaiLoader.dol");
+}
+
+bool internal_list(const char *dir, unsigned page, DolPage *out, int *free_kib)
+{
+    memset(out, 0, sizeof(*out));
+    *free_kib = -1;
+    if (!mount_flash())
+        return false;
+    lfs_ssize_t used = lfs_fs_size(&lfs);
+    if (used >= 0 && (unsigned)used <= lfs.cfg->block_count)
+        *free_kib = (lfs.cfg->block_count - used) * lfs.cfg->block_size / 1024;
+    lfs_dir_t d;
+    bool ok = lfs_dir_open(&lfs, &d, dir) == 0;
+    if (ok) {
+        struct lfs_info info;
+        unsigned skip = page * PAGE_ROWS;
+        int result;
+        while ((result = lfs_dir_read(&lfs, &d, &info)) > 0) {
+            bool folder = info.type == LFS_TYPE_DIR;
+            size_t len = strlen(info.name);
+            if (!strcmp(info.name, ".") || !strcmp(info.name, "..") ||
+                strlen(dir) + (dir[1] != 0) + len >= sizeof(BootPath) ||
+                (!folder && (len <= 4 || strcasecmp(info.name + len - 4, ".dol") ||
+                             (!dir[1] && !strcasecmp(info.name, "KunaiLoader.dol")))))
+                continue;
+            if (skip) {
+                --skip;
+                continue;
+            }
+            if (out->count == PAGE_ROWS) {
+                out->more = true;
+                break;
+            }
+            strcpy(out->names[out->count], info.name);
+            out->directory[out->count++] = folder;
+        }
+        ok = lfs_dir_close(&lfs, &d) == 0 && result >= 0;
+    }
+    lfs_unmount(&lfs);
+    return ok;
+}
+
+// Pass NULL for payload to validate just the header for preview or assignment.
+static bool read_dol(const char *path, void **payload)
+{
+    lfs_file_t file;
+    if (!allowed(path) || lfs_file_open(&lfs, &file, path, LFS_O_RDONLY))
+        return false;
+    lfs_soff_t size = lfs_file_size(&lfs, &file);
+    unsigned char header[256];
+    unsigned char *data = payload ? (size > 0 ? allocate_dol(size) : NULL) : header;
+    lfs_soff_t n = payload ? size : (lfs_soff_t)sizeof(header);
+    bool ok = size >= 256 && data && lfs_file_read(&lfs, &file, data, n) == n &&
+              valid_boot_header(data, size);
+    ok = lfs_file_close(&lfs, &file) == 0 && ok;
+    if (payload) {
+        if (!ok)
+            free(data);
+        *payload = ok ? data : NULL;
+    }
+    return ok;
+}
+
+static bool binding(unsigned key, BootPath path)
+{
+    path[0] = 0;
+    lfs_file_t file;
+    int err = lfs_file_open(&lfs, &file, boot_keys[key].config, LFS_O_RDONLY);
+    if (err)
+        return err == LFS_ERR_NOENT;
+    lfs_ssize_t n = lfs_file_read(&lfs, &file, path, sizeof(BootPath));
+    if (lfs_file_close(&lfs, &file) || n < 0)
+        return false;
+    if (n < (lfs_ssize_t)sizeof(BootPath)) {
+        path[n] = 0;
+        if (strlen(path) == (size_t)n && allowed(path))
+            return true;
+    }
+    path[0] = 0;
+    return true;
+}
+
+bool internal_keys(KeyMap *map)
+{
+    memset(map, 0, sizeof(*map));
+    if (!mount_flash())
+        return false;
+    bool ok = true;
+    for (unsigned i = 0; i < KEY_COUNT && ok; ++i)
+        ok = binding(i, map->bindings[i]);
+    lfs_unmount(&lfs);
+    return ok;
+}
+
+bool internal_default(BootPath path)
+{
+    if (!mount_flash())
+        return false;
+    bool ok = binding(KEY_DEFAULT, path) && read_dol(path, NULL);
+    lfs_unmount(&lfs);
+    return ok;
+}
+
+void *internal_load(const char *path)
+{
+    void *payload = NULL;
+    if (mount_flash()) {
+        read_dol(path, &payload);
+        lfs_unmount(&lfs);
+    }
+    return payload;
+}
+
+void *internal_boot(unsigned key)
+{
+    void *payload = NULL;
+    BootPath path;
+    if (key < KEY_COUNT && mount_flash()) {
+        if (binding(key, path))
+            read_dol(path, &payload);
+        lfs_unmount(&lfs);
+    }
+    return payload;
+}
+
+static const char *save_binding(unsigned key, const char *path)
+{
+    const char *target = boot_keys[key].config;
+    if (!path)
+        return lfs_remove(&lfs, target) ? "Cannot clear internal assignment." : NULL;
+    if (!read_dol(path, NULL))
+        return "Invalid or protected internal DOL.";
+    int err = lfs_mkdir(&lfs, "/KUNAIGC");
+    if (err && err != LFS_ERR_EXIST)
+        return "Cannot create internal settings folder.";
+    // LittleFS rename atomically replaces the old binding after close.
+    const char *tmp = "/KUNAIGC/assignment.tmp";
+    lfs_file_t file;
+    if (lfs_file_open(&lfs, &file, tmp, LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC))
+        return "Cannot stage internal assignment.";
+    lfs_ssize_t n = lfs_file_write(&lfs, &file, path, strlen(path));
+    if (lfs_file_close(&lfs, &file) || n != (lfs_ssize_t)strlen(path) ||
+        lfs_rename(&lfs, tmp, target)) {
+        lfs_remove(&lfs, tmp);
+        return "Cannot save internal assignment.";
+    }
+    return NULL;
+}
+
+const char *internal_set_key(unsigned key, const char *path)
+{
+    if (key >= KEY_COUNT || !mount_flash())
+        return "Cannot access internal flash.";
+    const char *error = save_binding(key, path);
+    lfs_unmount(&lfs);
+    return error;
+}

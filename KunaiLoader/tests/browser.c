@@ -40,7 +40,70 @@ bool default_path(DISC_INTERFACE *d, BootPath path)
     strcpy(path, "/apps/Swiss/boot.dol");
     return d == &mmce_b;
 }
-static unsigned writes;
+static bool assigned;
+static char payload;
+bool internal_default(BootPath path)
+{
+    strcpy(path, "/Swiss.dol");
+    return assigned;
+}
+bool internal_keys(KeyMap *map)
+{
+    memset(map, 0, sizeof(*map));
+    if (assigned)
+        strcpy(map->bindings[KEY_DEFAULT], "/Swiss.dol");
+    return true;
+}
+bool internal_list(const char *dir, unsigned page, DolPage *out, int *space)
+{
+    assert(!strcmp(dir, "/") && !page);
+    *space = 1024;
+    *out = (DolPage){.count = 1, .names = {"Swiss.dol"}};
+    return true;
+}
+void *internal_load(const char *path)
+{
+    assert(!strcmp(path, "/Swiss.dol"));
+    return &payload;
+}
+const char *internal_set_key(unsigned key, const char *path)
+{
+    assert(key == KEY_DEFAULT && (!path || !strcmp(path, "/Swiss.dol")));
+    assigned = path != NULL;
+    return NULL;
+}
+bool list_dols(DISC_INTERFACE *d, const char *dir, unsigned page, DolPage *out)
+{
+    assert(d == devices[4].read);
+    int ignored;
+    return internal_list(dir, page, out, &ignored);
+}
+void *load_selected(DISC_INTERFACE *d, const char *path)
+{
+    assert(d == devices[4].read);
+    return internal_load(path);
+}
+const char *set_key(DISC_INTERFACE *d, unsigned key, const char *path)
+{
+    (void)d;
+    (void)key;
+    (void)path;
+    abort();
+}
+static unsigned writes, flash_writes;
+lfs_t lfs;
+bool mount_flash(void) { return true; }
+int lfs_unmount(lfs_t *fs)
+{
+    assert(fs == &lfs);
+    return 0;
+}
+const char *save_start(lfs_t *fs, const void *data, size_t size)
+{
+    assert(fs == &lfs && data == &payload && size == 1);
+    ++flash_writes;
+    return NULL;
+}
 const char *install_key(DISC_INTERFACE *d, const char *path, const Bundle *b, unsigned key,
                         bool only)
 {
@@ -55,9 +118,26 @@ int main(void)
     ui_init(&mode);
     BootPath app;
     assert(!strcmp(boot_preview(app), "MMCE B") && !strcmp(app, "Swiss"));
+    script = (u16[]){PAD_BUTTON_A, PAD_BUTTON_A, 0};
+    assert(launch_menu() == &payload && !*script);
+    script = (u16[]){PAD_BUTTON_RIGHT, PAD_BUTTON_A, PAD_BUTTON_A, 0};
+    assert(launch_menu() == &payload && !*script);
+    script = (u16[]){
+        PAD_BUTTON_A, PAD_BUTTON_A, PAD_BUTTON_A, PAD_BUTTON_START, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    hotkey_menu();
+    assert(assigned && !*script && !strcmp(boot_preview(app), "Internal Flash"));
+    script = (u16[]){PAD_BUTTON_A, PAD_BUTTON_X, PAD_BUTTON_START, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    hotkey_menu();
+    assert(!assigned && !*script && !strcmp(boot_preview(app), "MMCE B"));
     assert(row_key(0, true) == KEY_COUNT && row_key(1, true) == KEY_DEFAULT &&
            row_key(8, true) == KEY_UP);
     static Bundle bundle = {.count = 2, .files = {{.path = "/apps/swiss/boot.dol"}}};
+    bundle.files[0].data = &payload;
+    bundle.files[0].size = 1;
+    script = (u16[]){PAD_BUTTON_DOWN, PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    assert(!choose_destination("Swiss", "swiss", &bundle) && !flash_writes && !*script);
+    script = (u16[]){PAD_BUTTON_DOWN, PAD_BUTTON_A, PAD_BUTTON_START, PAD_BUTTON_B, 0};
+    assert(!choose_destination("Swiss", "swiss", &bundle) && flash_writes == 1 && !*script);
     bool cancel;
     script = (u16[]){PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_B, 0};
     assert(!assign_install(devices, "Swiss", "swiss", &bundle, &cancel) && cancel && !writes &&

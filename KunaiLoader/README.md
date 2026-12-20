@@ -6,7 +6,9 @@ payload defaults to `/KUNAIGC/ipl.dol` on FAT or exFAT.
 
 ## Boot controls
 
-Hold START to try internal `swiss.dol` first. The external search order is
+Hold START to try internal `swiss.dol` first. An explicit LittleFS assignment
+for the selected key (or Default) takes priority over external devices.
+Missing or invalid internal targets fall through to the external search order of
 USB Gecko B, SD Gecko B, MMCE B, USB Gecko A, SD Gecko A, MMCE A, then SD2SP2.
 A connected USB Gecko waits for the upload handshake.
 
@@ -26,7 +28,7 @@ If no valid payload is found, press A to retry or Z to open the menu.
 Hold Z to open the graphical menu. Up/Down moves the highlight, A opens the
 selection and B goes back. Left/Right moves by five entries on paged lists.
 B on the home screen resumes normal boot. The default preview shows the
-first valid card DOL in boot order, excluding USB and the internal START slot.
+first valid internal default or card DOL in boot order, excluding USB and the internal START slot.
 The network indicator reflects the current IP configuration. Opening the
 menu alone does not start DHCP.
 
@@ -38,12 +40,19 @@ menu alone does not start DHCP.
 
 ### Assign boot hotkeys
 
-Hold Z and select **Boot hotkeys**. Pick MMCE A/B, SD
+Hold Z and select **Boot hotkeys**. Pick Internal Flash (LittleFS), MMCE A/B, SD
 Gecko A/B or SD2SP2. Each row shows the assigned filename, an existing
 legacy file or **Unassigned**. Choose a row with Up/Down and press A to browse.
 Press A to enter a folder or select a DOL, Left/Right to page and B to go
 up one folder. START confirms the new assignment. X on a row restores
 the original lookup after confirmation. Neither operation moves the DOL.
+
+Internal Flash is also available under **Launch**. Its browser shows free
+space in KiB and hides the recovery loader's `/KunaiLoader.dol` to prevent
+recursive boot. Internal assignments use the same paths as card assignments
+on a separate LittleFS volume. Changes use an atomic rename. Clearing an
+internal assignment with X returns that key to the external search order.
+Only START has an implicit internal filename.
 
 Each card stores assignments in `/KUNAIGC/<button>.key`, for example
 `/KUNAIGC/x.key` or `/KUNAIGC/default.key`. Each file contains one absolute
@@ -93,7 +102,7 @@ Press X on this screen to inspect any companion files.
   review the install and START to confirm. X switches
   between a Depot package's original path and `/KUNAIGC/apps/<slug>.dol`.
   Companions keep their archive paths. Y toggles a DOL-only install.
-- **Internal START slot** saves only the DOL to LittleFS as `swiss.dol`,
+- **Internal Flash (LittleFS)** saves only the DOL to LittleFS as `swiss.dol`,
   the filename used by START regardless of the app. Press START again to
   confirm. Leave power on until completion. This can take several minutes.
 

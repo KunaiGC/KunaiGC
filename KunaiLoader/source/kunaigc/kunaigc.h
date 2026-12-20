@@ -9,6 +9,7 @@
 #define KUNAIGC_H_
 
 #include <gccore.h>
+#include <ogc/exi.h>
 #include <unistd.h>
 
 #include "../spiflash/spiflash.h"
@@ -16,7 +17,6 @@
 
 bool mount_flash(void);
 extern lfs_t lfs;
-extern lfs_file_t lfs_file;
 extern struct lfs_config cfg;
 
 #define KUNAI_OFFS (256 * 1024) // first 256 KiB are reserved for loader + recovery

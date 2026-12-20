@@ -84,7 +84,7 @@ static bool is_dol(const char *path)
     return n > 4 && !strcasecmp(path + n - 4, ".dol");
 }
 
-static bool valid_path(const char *path)
+bool valid_dol_path(const char *path)
 {
     if (!path || path[0] != '/' || strlen(path) >= sizeof(BootPath) || !is_dol(path) ||
         strstr(path, "//") || strstr(path, "/../") || strstr(path, "/./") || strpbrk(path, ":\\"))
@@ -106,7 +106,7 @@ static bool read_binding(const char *config, BootPath path)
               f_read(&file, path, sizeof(BootPath) - 1, &n) == FR_OK && n == f_size(&file);
     f_close(&file);
     path[n] = 0;
-    if (!ok || strlen(path) != n || !valid_path(path)) {
+    if (!ok || strlen(path) != n || !valid_dol_path(path)) {
         path[0] = 0;
         return false;
     }
@@ -312,7 +312,7 @@ static bool write_new(const char *path, const InstallFile *entry)
 
 static const char *update_key(unsigned key, const char *path)
 {
-    if (key >= KEY_COUNT || (path && !valid_path(path)))
+    if (key >= KEY_COUNT || (path && !valid_dol_path(path)))
         return "Invalid boot path.";
     const char *target = boot_keys[key].config;
     BootPath old;
@@ -437,7 +437,7 @@ const char *save_bundle(DISC_INTERFACE *device, const char *path, const Bundle *
 const char *install_key(DISC_INTERFACE *device, const char *path, const Bundle *bundle,
                         unsigned key, bool dol_only)
 {
-    if (!bundle->count || !valid_path(path) || key > KEY_COUNT)
+    if (!bundle->count || !valid_dol_path(path) || key > KEY_COUNT)
         return "Invalid assignment.";
     return install(device, path, bundle->files, dol_only ? 1 : bundle->count, key);
 }

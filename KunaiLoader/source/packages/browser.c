@@ -1,6 +1,6 @@
 #include "../ui.h"
 #include "catalog.h"
-#include "../etc/ffshim.h"
+#include "../etc/internal.h"
 #include "../kunaigc/kunaigc.h"
 #include <gccore.h>
 #include <network.h>
@@ -83,6 +83,8 @@ typedef struct {
     DISC_INTERFACE *read, *write;
 } Storage;
 
+static const Storage internal = {.name = "Internal Flash"};
+
 // Use the SD-only interfaces for SD, even when an MMCE device is present.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
@@ -109,10 +111,10 @@ const char *boot_preview(BootPath app)
     _Static_assert(sizeof(order) / sizeof(*order) == DEVICES, "Update boot preview order");
     BootPath path;
     boot_device = "";
-    strcpy(app, "No card DOL");
-    for (unsigned i = 0; i < DEVICES; i++) {
-        const Storage *d = &devices[order[i]];
-        if (!default_path(d->read, path))
+    strcpy(app, "No boot DOL");
+    for (unsigned i = 0; i <= DEVICES; i++) {
+        const Storage *d = i ? &devices[order[i - 1]] : &internal;
+        if (!(i ? default_path(d->read, path) : internal_default(path)))
             continue;
         boot_device = d->name;
         // Standard /apps/<name>/boot.dol packages share the same filename.
@@ -156,10 +158,13 @@ static bool pick_dol(const Storage *device, BootPath path, bool launch)
     static DolPage entries;
     strcpy(path, "/");
     unsigned page = 0, pos = 0;
+    int free_kib = -1;
     bool refresh = true;
     for (;;) {
         if (refresh) {
-            if (!list_dols(device->read, path, page, &entries)) {
+            bool ok = device == &internal ? internal_list(path, page, &entries, &free_kib)
+                                          : list_dols(device->read, path, page, &entries);
+            if (!ok) {
                 message("Cannot read directory.");
                 return false;
             }
@@ -167,7 +172,10 @@ static bool pick_dol(const Storage *device, BootPath path, bool launch)
             refresh = false;
         }
         char label[32];
-        snprintf(label, sizeof(label), "Page %u", page + 1);
+        if (free_kib >= 0)
+            snprintf(label, sizeof(label), "%d KiB free   Page %u", free_kib, page + 1);
+        else
+            snprintf(label, sizeof(label), "Page %u", page + 1);
         ui_page(device->name, label);
         for (unsigned i = 0; i < entries.count; i++)
             ui_item(i, i == pos, entries.directory[i] ? FOLDER : PLAY, entries.names[i], "");
@@ -234,14 +242,16 @@ static void edit_keys(const Storage *device)
     unsigned pos = 0;
     bool reload = true;
     for (;;) {
-        if (reload && !read_keys(device->read, &map)) {
+        bool flash = device == &internal;
+        if (reload && !(flash ? internal_keys(&map) : read_keys(device->read, &map))) {
             message("Cannot read device.");
             return;
         }
         reload = false;
         ui_page("Boot hotkeys", device->name);
         show_keys(&map, pos, false);
-        ui_hint(0, map.bindings[pos][0] ? map.bindings[pos] : boot_keys[pos].fallback);
+        const char *fallback = flash ? "Use external boot order" : boot_keys[pos].fallback;
+        ui_hint(0, map.bindings[pos][0] ? map.bindings[pos] : fallback);
         ui_hint(1, "X   Restore original lookup");
         ui_controls("Choose DOL", "Back", "Left / Right   Page");
         u16 keys = ui_wait();
@@ -258,11 +268,12 @@ static void edit_keys(const Storage *device)
         }
         char summary[320];
         snprintf(summary, sizeof(summary), "%s    %s\n\n%s\n\nExisting DOL files are kept.",
-                 device->name, boot_keys[pos].label, clear ? boot_keys[pos].fallback : path);
+                 device->name, boot_keys[pos].label, clear ? fallback : path);
         if (!confirm(clear ? "Restore original lookup?" : "Save assignment?", summary))
             continue;
-        ui_busy("Saving hotkey", "Keep the card inserted.");
-        const char *error = set_key(device->write, pos, clear ? NULL : path);
+        ui_busy("Saving hotkey", flash ? "Keep power on." : "Keep the card inserted.");
+        const char *error = flash ? internal_set_key(pos, clear ? NULL : path)
+                                  : set_key(device->write, pos, clear ? NULL : path);
         if (error)
             message(error);
         reload = true;
@@ -274,18 +285,21 @@ static void *device_menu(bool launch)
     unsigned pos = 0;
     for (;;) {
         ui_page(launch ? "Launch homebrew" : "Boot hotkeys", "Choose a device");
-        for (unsigned i = 0; i < DEVICES; i++)
-            ui_item(i, pos == i, CARD, devices[i].name, "");
+        unsigned first = first_row(pos);
+        for (unsigned i = first; i <= DEVICES && i < first + UI_PAGE; i++)
+            ui_item(i - first, pos == i, CARD, i ? devices[i - 1].name : internal.name,
+                    i ? "" : "LittleFS");
         ui_hint(0, launch ? "Browse folders and launch a DOL once."
-                          : "Assignments are stored on the selected card.");
-        ui_controls("Open", "Back", "Up / Down   Move");
+                   : pos  ? "Assignments are stored on the selected card."
+                          : "Internal assignments take priority over external devices.");
+        ui_controls("Open", "Back", "Left / Right   Page");
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B)
             return NULL;
-        pos = ui_move(pos, DEVICES, keys);
+        pos = ui_move(pos, DEVICES + 1, keys);
         if (!(keys & PAD_BUTTON_A))
             continue;
-        const Storage *device = &devices[pos];
+        const Storage *device = pos ? &devices[pos - 1] : &internal;
         if (!launch) {
             edit_keys(device);
             continue;
@@ -294,7 +308,7 @@ static void *device_menu(bool launch)
         if (!pick_dol(device, path, true))
             continue;
         ui_busy("Launching", path);
-        void *dol = load_selected(device->read, path);
+        void *dol = device == &internal ? internal_load(path) : load_selected(device->read, path);
         if (dol)
             return dol;
         message("Cannot read this DOL or its header is invalid.");
@@ -390,10 +404,10 @@ static bool choose_destination(const char *name, const char *slug, const Bundle 
         ui_page("Install or launch", name);
         unsigned first = first_row(pos);
         for (unsigned i = first; i < count && i < first + UI_PAGE; i++) {
-            const char *label = !i               ? "Launch from RAM"
-                                : i == count - 1 ? "Internal START slot"
-                                                 : devices[i - 1].name;
-            ui_item(i - first, i == pos, i ? CARD : PLAY, label, i == count - 1 ? "swiss.dol" : "");
+            const char *label = !i       ? "Launch from RAM"
+                                : i == 1 ? "Internal Flash (LittleFS)"
+                                         : devices[i - 2].name;
+            ui_item(i - first, i == pos, i ? CARD : PLAY, label, i == 1 ? "START   swiss.dol" : "");
         }
         char info[96];
         snprintf(info, sizeof(info), "Verified   %s", name);
@@ -416,7 +430,7 @@ static bool choose_destination(const char *name, const char *slug, const Bundle 
         if (pos == 0)
             return true;
         const char *error;
-        if (pos == count - 1) {
+        if (pos == 1) {
             if (!confirm("Write internal START slot?",
                          "This can take several minutes.\nKeep power on until completion."))
                 continue;
@@ -428,7 +442,7 @@ static bool choose_destination(const char *name, const char *slug, const Bundle 
             }
         } else {
             bool cancel;
-            error = assign_install(&devices[pos - 1], name, slug, bundle, &cancel);
+            error = assign_install(&devices[pos - 2], name, slug, bundle, &cancel);
             if (cancel)
                 continue;
         }

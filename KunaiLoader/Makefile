@@ -133,7 +133,9 @@ test:
         -ffunction-sections -fdata-sections -Wl,--gc-sections -idirafter $(LIBOGC_INC) \
         -idirafter $(DEVKITPRO)/portlibs/ppc/include ../tests/browser.c ../source/art.S -l:libz.so.1 -o test-browser
 	@$(BUILD)/test-browser
-	@cc -std=gnu11 -Wall -Wextra -Werror tests/flash.c source/packages/flash.c source/lfs/lfs.c source/lfs/lfs_util.c -o $(BUILD)/test-flash
+	@cc -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -Itests/mock -idirafter $(LIBOGC_INC) \
+        -ffunction-sections -fdata-sections -Wl,--gc-sections tests/flash.c source/etc/internal.c \
+        source/etc/ffshim.c source/etc/dol.c source/packages/flash.c source/lfs/lfs.c source/lfs/lfs_util.c -o $(BUILD)/test-flash
 	@$(BUILD)/test-flash
 	@cc -std=gnu11 -Wall -Wextra -Werror -Itests/mock -idirafter $(LIBOGC_INC) tests/flash_io.c source/lfs/lfs.c source/lfs/lfs_util.c -o $(BUILD)/test-flash-io
 	@$(BUILD)/test-flash-io

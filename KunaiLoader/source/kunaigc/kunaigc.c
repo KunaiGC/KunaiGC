@@ -10,7 +10,6 @@
 
 // variables used by the filesystem
 lfs_t lfs;
-lfs_file_t lfs_file;
 
 // configuration of the filesystem is provided by this struct
 struct lfs_config cfg = {
