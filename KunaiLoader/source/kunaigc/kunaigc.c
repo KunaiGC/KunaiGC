@@ -5,189 +5,160 @@
  *      Author: mancloud
  */
 
-
 #include "kunaigc.h"
+#include <ogc/timesupp.h>
 
 // variables used by the filesystem
 lfs_t lfs;
 lfs_file_t lfs_file;
 
 // configuration of the filesystem is provided by this struct
-const struct lfs_config cfg = {
+struct lfs_config cfg = {
     // block device operations
-    .read  = kunai_read,
-    .prog  = kunai_write,
+    .read = kunai_read,
+    .prog = kunai_write,
     .erase = kunai_erase,
-    .sync  = kunai_sync,
+    .sync = kunai_sync,
 
     // block device configuration
     .read_size = 4,
     .prog_size = W25Q80BV_PAGE_SIZE,
     .block_size = 4096,
     .block_count = 448,
-    .cache_size = W25Q80BV_PAGE_SIZE*8,
+    .cache_size = W25Q80BV_PAGE_SIZE * 8,
     .lookahead_size = 16,
     .block_cycles = 500,
 };
 
-int kunai_load_payload(u32 addr, size_t size){
-    kprintf("Trying loading from internal Memory");
-    int res = 1;
-    addr <<= 6;
-
-    EXI_Lock(EXI_CHANNEL_0, EXI_DEVICE_1, NULL);
-    EXI_Select(EXI_CHANNEL_0, EXI_DEVICE_1, EXI_SPEED16MHZ);
-    EXI_Imm(EXI_CHANNEL_0, &addr, 4, EXI_WRITE, NULL);
-    EXI_Sync(EXI_CHANNEL_0);
-    EXI_Imm(EXI_CHANNEL_0, &size, 4, EXI_READ, NULL);
-    EXI_Sync(EXI_CHANNEL_0);
-    dol_alloc(size);
-    if(!dol)
-    {
-        res = 0;
-        goto end;
-    }
-    kprintf("Receiving file...\n");
-    unsigned char* pointer = dol;
-    while(size--){
-        EXI_Imm(EXI_CHANNEL_0, pointer++, 1, EXI_READ, NULL);
-        EXI_Sync(EXI_CHANNEL_0);
-    }
-    end:
-    EXI_Deselect(EXI_CHANNEL_0);
+// A transaction owns channel 0 only after a successful lock and select.
+static bool select_kunai(u32 speed)
+{
+    if (!EXI_Lock(EXI_CHANNEL_0, EXI_DEVICE_1, NULL))
+        return false;
+    if (EXI_Select(EXI_CHANNEL_0, EXI_DEVICE_1, speed))
+        return true;
     EXI_Unlock(EXI_CHANNEL_0);
-    return res;
+    return false;
 }
 
-//wait for "WIP" flag being unset
-void kunai_wait() {
-        usleep(150000);
-        kunai_enable_passthrough();
-        spiflash_wait();
-        kunai_disable_passthrough();
+bool kunai_disable_passthrough(void)
+{
+    bool ok = EXI_Deselect(EXI_CHANNEL_0);
+    return EXI_Unlock(EXI_CHANNEL_0) && ok;
 }
 
-void kunai_disable_passthrough(void) {
-    EXI_Deselect(EXI_CHANNEL_0);
-    EXI_Unlock(EXI_CHANNEL_0);
-//  usleep(75000);
+static bool send_word(u32 word) { return EXI_ImmEx(EXI_CHANNEL_0, &word, sizeof(word), EXI_WRITE); }
+
+static bool control(u32 command)
+{
+    if (!select_kunai(EXI_SPEED8MHZ))
+        return false;
+    bool ok = send_word(0xc0000000) && send_word(command << 24);
+    return kunai_disable_passthrough() && ok;
 }
 
-void kunai_enable_passthrough(void) {
-    s32 retVal = 0;
-    uint8_t repetitions = 3;
+bool kunai_disable(void) { return control(6); }
+bool kunai_reenable(void) { return control(1); }
+
+bool kunai_enable_passthrough(void)
+{
+    if (!select_kunai(EXI_SPEED32MHZ))
+        return false;
+    if (send_word(0x80000000))
+        return true;
+    kunai_disable_passthrough();
+    return false;
+}
+
+static bool flash_command(u8 cmd, u32 addr, void *data, u32 size, u32 direction)
+{
+    if (!kunai_enable_passthrough())
+        return false;
+    bool addressed = cmd == W25Q80BV_CMD_ERASE_4K || cmd == W25Q80BV_CMD_PAGE_PROG ||
+                     cmd == W25Q80BV_CMD_READ_FAST;
+    bool ok = addressed ? send_word(((u32)cmd << 24) | addr)
+                        : EXI_ImmEx(EXI_CHANNEL_0, &cmd, 1, EXI_WRITE);
+    if (ok && cmd == W25Q80BV_CMD_READ_FAST) {
+        u8 dummy;
+        ok = EXI_ImmEx(EXI_CHANNEL_0, &dummy, 1, EXI_READ);
+    }
+    if (ok && size)
+        ok = EXI_ImmEx(EXI_CHANNEL_0, data, size, direction);
+    return kunai_disable_passthrough() && ok;
+}
+
+static bool modify(u8 cmd, u32 address, const void *data, u32 size)
+{
+    if (!flash_command(W25Q80BV_CMD_WRITE_ENABLE, 0, NULL, 0, EXI_WRITE) ||
+        !flash_command(cmd, address, (void *)data, size, EXI_WRITE))
+        return false;
+    // Each status sample needs a fresh chip select. Allow slow sector erases.
+    u64 start = gettime();
     do {
-        u32 addr = 0x80000000; //for passthrough we need to send one '1' and 31 '0' and afterwards whatever we want
-        EXI_Lock(EXI_CHANNEL_0, EXI_DEVICE_1, NULL);
-        EXI_Select(EXI_CHANNEL_0, EXI_DEVICE_1, EXI_SPEED32MHZ);
-        EXI_Imm(EXI_CHANNEL_0, &addr, 4, EXI_WRITE, NULL);
-        retVal = EXI_Sync(EXI_CHANNEL_0);
-    } while(retVal <= 0 && --repetitions);
+        u8 status;
+        usleep(1000);
+        if (!flash_command(W25Q80BV_CMD_READ_STAT1, 0, &status, 1, EXI_READ))
+            return false;
+        if (!(status & W25Q80BV_MASK_STAT_BUSY))
+            return true;
+    } while (diff_msec(start, gettime()) < 2000);
+    return false;
 }
 
-
-
-uint32_t kunai_get_jedecID(void) {
-    uint32_t jedecID = 0;
-    kunai_reenable();
-    kunai_enable_passthrough();
-    jedecID = spiflash_jedec_id();
-    kunai_disable_passthrough();
-    kunai_disable();
-    return jedecID;
+uint32_t kunai_get_jedecID(void)
+{
+    if (!kunai_reenable())
+        return 0;
+    u32 id = 0;
+    bool ok = flash_command(W25Q80BV_CMD_READ_JEDEC_ID, 0, &id, sizeof(id), EXI_READ);
+    return kunai_disable() && ok ? id >> 8 : 0;
 }
 
-int kunai_read(const struct lfs_config *c, lfs_block_t block, lfs_off_t off, void *buffer, lfs_size_t size) {
-    int retVal = 0;
-    if(size) {
-        uint32_t * p_data = buffer;
-        kunai_reenable();
-        kunai_enable_passthrough();
-        spiflash_read_start_fast((block * c->block_size) + off + KUNAI_OFFS);
-        for(lfs_size_t i = size; i > 0; i-=(c->read_size)){
-          *(p_data++) = spiflash_read_uint32();
-        }
-        kunai_disable_passthrough();
-        kunai_disable();
-    } else {
-        retVal = LFS_ERR_IO;
+int kunai_read(const struct lfs_config *c, lfs_block_t block, lfs_off_t off, void *buffer,
+               lfs_size_t size)
+{
+    if (!size || !kunai_reenable())
+        return LFS_ERR_IO;
+    bool ok = flash_command(W25Q80BV_CMD_READ_FAST, block * c->block_size + KUNAI_OFFS + off,
+                            buffer, size, EXI_READ);
+    return kunai_disable() && ok ? 0 : LFS_ERR_IO;
+}
+
+int kunai_write(const struct lfs_config *c, lfs_block_t block, lfs_off_t off, const void *buffer,
+                lfs_size_t size)
+{
+    if (!size || size % c->prog_size || !kunai_reenable())
+        return LFS_ERR_IO;
+    const u8 *bytes = buffer;
+    u32 address = block * c->block_size + KUNAI_OFFS + off;
+    for (; size; size -= c->prog_size) {
+        if (!modify(W25Q80BV_CMD_PAGE_PROG, address, bytes, c->prog_size))
+            break;
+        bytes += c->prog_size;
+        address += c->prog_size;
     }
-
-    return retVal;
+    return kunai_disable() && !size ? 0 : LFS_ERR_IO;
 }
 
-int kunai_write(const struct lfs_config *c, lfs_block_t block, lfs_off_t off, const void *buffer, lfs_size_t size) {
-    int retVal = 0;
-    if(size) {
-        uint32_t * p_data = (uint32_t *) buffer;
-        kunai_reenable();
-
-        for(lfs_size_t i = size; i > 0; i -= c->prog_size) {
-
-            kunai_enable_passthrough();
-            spiflash_write_enable();
-            kunai_disable_passthrough();
-
-            kunai_enable_passthrough();
-            spiflash_cmd_addr_start(W25Q80BV_CMD_PAGE_PROG, (block * c->block_size) + KUNAI_OFFS + off);
-            for(uint8_t ii = 0; ii < (W25Q80BV_PAGE_SIZE/4); ii++) {
-                spiflash_write_uint32(*p_data);
-                p_data++;
-            }
-            kunai_disable_passthrough();
-            kunai_wait();
-            off += c->prog_size;
-        }
-        kunai_disable();
-    } else {
-        retVal = LFS_ERR_IO;
-    }
-    return retVal;
+int kunai_erase(const struct lfs_config *c, lfs_block_t block)
+{
+    if (!kunai_reenable())
+        return LFS_ERR_IO;
+    bool ok = modify(W25Q80BV_CMD_ERASE_4K, block * c->block_size + KUNAI_OFFS, NULL, 0);
+    return kunai_disable() && ok ? 0 : LFS_ERR_IO;
 }
 
-int kunai_erase(const struct lfs_config *c, lfs_block_t block) {
-    int retVal = 0;
-    kunai_reenable();
-    kunai_sector_erase(block * c->block_size + KUNAI_OFFS);
-    kunai_disable();
-    return retVal;
+int kunai_sync(const struct lfs_config *c)
+{
+    (void)c;
+    return 0;
 }
 
-int kunai_sync(const struct lfs_config *c) { return 0;}
-
-void kunai_disable(void) {
-    u32 addr = 0xc0000000;
-    u32 data = 6 << 24;
-    EXI_Lock(EXI_CHANNEL_0, EXI_DEVICE_1, NULL);
-    EXI_Select(EXI_CHANNEL_0, EXI_DEVICE_1, EXI_SPEED8MHZ);
-    EXI_Imm(EXI_CHANNEL_0, &addr, 4, EXI_WRITE, NULL);
-    EXI_Sync(EXI_CHANNEL_0);
-    EXI_Imm(EXI_CHANNEL_0, &data, 4, EXI_WRITE, NULL);
-    EXI_Sync(EXI_CHANNEL_0);
-    EXI_Deselect(EXI_CHANNEL_0);
-    EXI_Unlock(EXI_CHANNEL_0);
+bool mount_flash(void)
+{
+    unsigned bits = kunai_get_jedecID() & 0xff;
+    if (bits > 24 || (1u << bits) <= KUNAI_OFFS)
+        return false;
+    cfg.block_count = ((1u << bits) - KUNAI_OFFS) / cfg.block_size;
+    return lfs_mount(&lfs, &cfg) == LFS_ERR_OK;
 }
-
-void kunai_reenable(void) {
-    u32 addr = 0xc0000000;
-    u32 data = 1 << 24;
-    EXI_Lock(EXI_CHANNEL_0, EXI_DEVICE_1, NULL);
-    EXI_Select(EXI_CHANNEL_0, EXI_DEVICE_1, EXI_SPEED8MHZ);
-    EXI_Imm(EXI_CHANNEL_0, &addr, 4, EXI_WRITE, NULL);
-    EXI_Sync(EXI_CHANNEL_0);
-    EXI_Imm(EXI_CHANNEL_0, &data, 4, EXI_WRITE, NULL);
-    EXI_Sync(EXI_CHANNEL_0);
-    EXI_Deselect(EXI_CHANNEL_0);
-    EXI_Unlock(EXI_CHANNEL_0);
-}
-
-void kunai_sector_erase(uint32_t addr) {
-    kunai_enable_passthrough();
-    spiflash_write_enable();
-    kunai_disable_passthrough();
-    kunai_enable_passthrough();
-    spiflash_cmd_addr_start(W25Q80BV_CMD_ERASE_4K, addr);
-    kunai_disable_passthrough();
-    kunai_wait();
-}
-

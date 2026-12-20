@@ -1,24 +1,181 @@
-# iplboot
+# KunaiLoader
 
-A minimal GameCube IPL
+KunaiLoader is a GameCube DOL loader for KunaiGC, based on iplboot.
+KunaiRecovery loads `KunaiLoader.dol` from internal LittleFS. The external
+payload defaults to `/KUNAIGC/ipl.dol` on FAT or exFAT.
 
-## Usage
+## Boot controls
 
-Flash the latest build to your Qoob Pro or Viper as a BIOS.  
-The Qoob SX is currently not supported because it uses a very different process
-to boot, and reverse-engineering efforts so far have been unsuccessful.
+Hold START to try internal `swiss.dol` first. The external search order is
+USB Gecko B, SD Gecko B, MMCE B, USB Gecko A, SD Gecko A, MMCE A, then SD2SP2.
+A connected USB Gecko waits for the upload handshake.
 
-After flashing, place an ipl.dol file on your SD card and turn the Cube on, it
-will load it right away. The IPL also acts as a server for emu_kidid's
-[usb-load](https://github.com/emukidid/gc-usb-load), should you want to use it
-for development purposes.
+Hold A, B, X, Y, Left, Right or Up during boot to use an assignment.
+With no shortcut held, the **Default** assignment applies. Down pauses
+handoff, Z opens the KunaiGC menu and START retains its internal boot slot.
+The menu follows the preferred video mode, including PAL and progressive
+scan settings. It uses two framebuffers and keeps text inside TV-safe margins.
+Opening the menu does not write a counter to flash. All four ports work for
+shortcuts, menus and download cancellation.
 
-## Building
+The loader checks DOL section bounds and the entry point before launch.
+If no valid payload is found, press A to retry or Z to open the menu.
 
-A specific setup is required to build iplboot:
-- devkitPPC r26
-- Latest libOGC compiled with dkPPC r26
-- Clang (`ln -s /usb/bin/clang $DEVKITPPC/bin/powerpc-eabi-clang`)
+### Assign boot hotkeys
 
-Additionally, the only BS1 that is currently known to work is the one from PAL
-1.0 IPLs (full ROM MD5: `0cdda509e2da83c85bfe423dd87346cc`).
+Hold Z and select **Boot hotkeys**. Pick MMCE A/B, SD
+Gecko A/B or SD2SP2. Each row shows the assigned DOL path, an existing
+legacy file or a dash. Choose a row with Up/Down and press A to browse.
+Press A to enter a folder or select a DOL, Left/Right to page and B to go
+up one folder. START confirms the new assignment. X on a row restores
+the original lookup after confirmation. Neither operation moves the DOL.
+
+Each card stores assignments in `/KUNAIGC/<button>.key`, for example
+`/KUNAIGC/x.key` or `/KUNAIGC/default.key`. Each file contains one absolute
+DOL path without a trailing newline. If no mapping is present or the target
+cannot be read or fails validation, the loader checks the original file on that device, such as
+`/x.dol`, `/left.dol` or `/KUNAIGC/ipl.dol`, then continues in device order.
+A file on a higher-priority card can take precedence over a later card.
+Each button uses its own staging and backup files, such as `x.new` and
+`x.bak`. If power fails between renames and the main assignment is missing,
+boot uses the previous backup. The next edit restores it before writing.
+
+## MMCE
+
+Use a card supporting MMCE block reads (protocol 1.1 or later), such as
+FlipperMCE, in either memory card slot. Booting, browsing and downloading
+to RAM leave memory card emulation active. Installing to MMCE or editing a
+hotkey requests exclusive microSD access on the selected slot. This temporarily
+disables memory card emulation. Keep the device inserted until the write
+finishes. KunaiLoader unmounts FatFs and checks for shared mode before
+reporting success. The launched application controls its own access.
+
+The shared EXI reader is adapted from CubiBoot's `emu/mmce.c`.
+A missing ready interrupt retries the unread sectors up to three times.
+A failed read discards the payload and allows the next device to boot.
+Mode changes wait up to five seconds for the card interrupt. Each write
+waits for the final sector acknowledgement. An unconfirmed write is never
+retried automatically. If shutdown fails, check the card mode before use.
+
+## Download packages
+
+Hold Z during boot and choose **Download packages**.
+[Dolphin Depot](https://dolphindepot.org/apps/) is the default source. No
+local server is required. If a signed catalog is configured, select either
+source with Up/Down and A. Only opening a source starts DHCP.
+
+Use Up/Down to browse, Left/Right to change pages, A to download and B
+to cancel during transfer. After verification, choose a destination.
+
+- **RAM** launches the DOL once without saving.
+- **MMCE A/B, SD Gecko A/B or SD2SP2** opens the hotkey picker. Select
+  Default, a button, or **Install without assigning a hotkey**. Press A to
+  install. START confirms changing an occupied assignment. X switches
+  between a Depot package's original path and `/KUNAIGC/apps/<slug>.dol`.
+  Companions keep their archive paths. Y toggles a DOL-only install.
+- **Internal START slot** saves only the DOL to LittleFS as `swiss.dol`,
+  the filename used by START regardless of the app. Press START again to
+  confirm. Leave power on until completion. This can take several minutes.
+
+RAM and START launches may need companion files already on the card. Existing boot files are never replaced. Matching companions are
+reused. If a companion differs, installation stops before writing anything.
+Swiss v0.7.0 and Cubiboot New UI v1.13.0 ship different versions of
+`/swiss/patches/apploader.img`, so use separate cards for full installs.
+To keep both DOLs on one card, select **DOL only** for the second app and
+confirm with START. The existing apploader stays intact. Check compatibility
+before relying on features that use it.
+
+SD and MMCE writes stage each file through `/KUNAI.TMP` and install the boot file
+last, then update the hotkey. A failed transfer to storage can leave completed companions or a
+staging file. Internal writes use `package.tmp` and verify by reading back.
+
+### Refresh Dolphin Depot
+
+The loader requests the live [public catalog](https://api.dolphindepot.org/apps?select=slug,name&is_published=eq.true&order=name.asc)
+and shows current releases matching SHA-256 hashes in `source/packages/releases.h`.
+The console uses HTTP. Titles, download paths, sizes and trusted hashes come
+from the build. Network traffic is visible, and a server can hide releases
+or replay previously pinned metadata. KunaiLoader checks the entire ZIP
+against its pinned hash before extraction and verifies file CRCs and DOL bounds.
+
+To accept new versions or refresh the API and CDN IPv4 addresses, run
+`python3 tools/depot.py` with curl installed, review the generated changes
+and rebuild. This refresh uses HTTPS. A release whose hash has changed
+will disappear until refreshed. The optional signed catalog updates independently.
+
+Supported archives use stored or deflated files in a single ZIP without
+an archive comment. The loader accepts up to 128 files, 14 MiB compressed
+and 16 MiB combined compressed and expanded, subject to available memory.
+The boot DOL must be `apps/<slug>/default.dol`, `ipl.dol`, `default.dol` or
+`boot.dol`. Unsupported layouts and oversized expansions fail before saving.
+Listing a package does not guarantee that it fits.
+
+### Optional signed catalog
+
+Run the generator with Python 3 and OpenSSL 3 or newer before building.
+Use trusted DOLs. Here is an example for sibling checkouts on a LAN.
+
+```sh
+python3 tools/catalog.py http://192.168.1.20:8080/ \
+  "Swiss r1975=../../swiss_kunai/dist/DOL/swiss_r1975.dol" \
+  "CubiBoot New UI=../../cubiboot-new-ui/cubeboot/cubeboot.dol"
+```
+
+Replace the example address with the web server's address. The URL can
+include a hostname, port and subdirectory. The generator resolves the IPv4
+address at build time and retains the HTTP Host header for virtual hosting.
+Rebuild after changing the address, URL or signing key. Without this configuration
+the loader opens Dolphin Depot directly.
+
+Serve **only** `.catalog/public/` at the configured URL. For a LAN test
+with a root URL, run this from KunaiLoader on the server machine, substituting
+its own LAN address and port.
+
+```sh
+python3 -m http.server 8080 --bind 192.168.1.20 --directory .catalog/public
+```
+
+For another web host, copy the public files into its static directory.
+Use HTTP 200 responses with Content-Length and no compression, redirects
+or chunked encoding. The client uses plain HTTP. It verifies the Ed25519
+signature in `index.sig` against the exact bytes of `index.json` before
+parsing, then checks each DOL's SHA-256, size and section bounds.
+Traffic remains visible and a previously signed catalog can be replayed.
+
+Keep `.catalog/signing.pem` private and backed up. The generated header
+contains the public key and endpoint. The entire `.catalog/` directory is
+ignored by Git. To update the index, rerun the generator with the complete
+list (up to 24 packages, 16 MiB each, subject to available memory) and the
+same endpoint and key. Upload the hash-named DOLs before the index and
+signature. Existing loaders can fetch the new entries without a rebuild.
+
+## Build and test
+
+With devkitPPC, MMCE-capable libogc2 and the Jansson, zlib and libsodium
+PPC portlibs installed, run `make` in this directory. The default output is `build/KunaiLoader.dol`. Legacy packaging
+targets are separate and require additional tools or ROM inputs.
+
+The tested Linux container includes the cross compiler and native C compiler.
+Run from this directory with Docker:
+
+```sh
+docker run --rm -v "$PWD:/src" -w /src \
+  ghcr.io/extremscorner/libogc2@sha256:81dd56273bbc42aa791d4b379dcb499ec4d14bc80906cd2378876cf8c64355e4 \
+  sh -c 'make clean && make -j4 && make test'
+```
+
+`make test` exercises FatFs, simulated EXI, exclusive MMCE, hotkey changes, SD devices and LittleFS
+on simulated flash. It checks 480/576-line rendering, framebuffer swaps,
+controller input, failed EXI transactions and flash busy timeouts.
+With a configured catalog, `make test-packages` runs
+a loopback HTTP server and checks every listed DOL plus failure cases.
+`make test-depot` uses the real API and CDN, downloads the pinned Swiss and
+Cubiboot New UI releases and verifies both files per archive on simulated
+FAT16 media. It also checks conflicting and identical companion files.
+The online test requires those versions to be current. In the disposable
+container above, run `apt-get install -y libsodium23 zlib1g-dev` before
+the two network tests.
+
+On hardware, check
+cold boot from both slots, a shortcut, fallback to SD2SP2 with the file
+missing, and memory card availability in a payload that keeps shared mode.

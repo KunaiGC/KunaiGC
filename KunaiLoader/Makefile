@@ -11,7 +11,7 @@ ifeq ($(strip $(DEVKITPPC)),)
 $(error "Please set DEVKITPPC in your environment. export DEVKITPPC=<path to>devkitPPC")
 endif
 
-include $(DEVKITPPC)/gamecube_rules
+include $(DEVKITPRO)/libogc2/gamecube_rules
 
 #---------------------------------------------------------------------------------
 # TARGET is the name of the output
@@ -19,9 +19,9 @@ include $(DEVKITPPC)/gamecube_rules
 # SOURCES is a list of directories containing source code
 # INCLUDES is a list of directories containing extra header files
 #---------------------------------------------------------------------------------
-TARGET		:=	$(notdir $(CURDIR))
+TARGET		:=	KunaiLoader
 BUILD		:=	build
-SOURCES		:=	source source/fatfs source/etc source/kunaigc source/spiflash source/gfx source/lfs
+SOURCES		:=	source source/fatfs source/etc source/kunaigc source/lfs source/packages
 DATA		:=	data
 INCLUDES	:=
 
@@ -29,21 +29,21 @@ INCLUDES	:=
 # options for code generation
 #---------------------------------------------------------------------------------
 
-CFLAGS		= -g -O2 -Wall $(MACHDEP) $(INCLUDE) -flto
+CFLAGS		= -g -Os -Wall -ffunction-sections -fdata-sections $(MACHDEP) $(INCLUDE) -flto
 CXXFLAGS	= $(CFLAGS)
 
-LDFLAGS		= -g $(MACHDEP) -Wl,-Map,$(notdir $@).map -T$(PWD)/ipl.ld 
+LDFLAGS		= -g $(MACHDEP) -Wl,--gc-sections,-Map,$(notdir $@).map -T$(DEPSDIR)/../ipl.ld
 
 #---------------------------------------------------------------------------------
 # any extra libraries we wish to link with the project
 #---------------------------------------------------------------------------------
-LIBS	:=	-logc
+LIBS	:=	-ljansson -lsodium -lz -lbba -logc -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
 # include and lib
 #---------------------------------------------------------------------------------
-LIBDIRS	:=
+LIBDIRS	:= $(PORTLIBS)
 
 #---------------------------------------------------------------------------------
 # no real need to edit anything past this point unless you need to add additional
@@ -116,10 +116,39 @@ endif
 
 .PHONY: all dol gci qoobpro qoobsx viper dol_compressed gci_compressed viper_compressed $(BUILD) clean run
 
-export BUILD_MAKE := @mkdir -p $(BUILD) && $(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
+export BUILD_MAKE := +@mkdir -p $(BUILD) && $(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
 #---------------------------------------------------------------------------------
-all: dol gci qoobpro viper dol_compressed gci_compressed 
+all: dol
+
+.PHONY: test
+test:
+	@mkdir -p $(BUILD)
+	@cc -std=gnu11 -Wall -Wextra -Werror -idirafter $(LIBOGC_INC) tests/storage.c source/etc/dol.c source/etc/ffshim.c source/fatfs/ff.c source/fatfs/ffunicode.c -Wno-unused-function -o $(BUILD)/test-storage
+	@$(BUILD)/test-storage
+	@cc -std=gnu11 -Wall -Wextra -Werror -Itests/mock tests/ui.c -o $(BUILD)/test-ui
+	@$(BUILD)/test-ui
+	@cc -std=gnu11 -Wall -Wextra -Werror tests/flash.c source/packages/flash.c source/lfs/lfs.c source/lfs/lfs_util.c -o $(BUILD)/test-flash
+	@$(BUILD)/test-flash
+	@cc -std=gnu11 -Wall -Wextra -Werror -Itests/mock -idirafter $(LIBOGC_INC) tests/flash_io.c source/lfs/lfs.c source/lfs/lfs_util.c -o $(BUILD)/test-flash-io
+	@$(BUILD)/test-flash-io
+
+.PHONY: test-packages
+test-packages:
+	@mkdir -p $(BUILD)
+	@cc -std=gnu11 -Wall -Wextra -Werror -idirafter $(DEVKITPRO)/portlibs/ppc/include tests/packages.c source/packages/catalog.c source/etc/dol.c source/packages/http.c -l:libjansson.so.4 -l:libsodium.so.23 -o $(BUILD)/test-packages
+	@python3 tests/packages.py
+
+.PHONY: test-depot
+test-depot:
+	@mkdir -p $(BUILD)
+	@cc -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function $(TEST_FLAGS) \
+	    -idirafter $(LIBOGC_INC) -idirafter $(DEVKITPRO)/portlibs/ppc/include \
+	    tests/depot.c source/packages/depot.c source/packages/catalog.c source/etc/dol.c source/packages/http.c \
+	    source/etc/ffshim.c source/fatfs/ff.c source/fatfs/ffunicode.c \
+	    -l:libjansson.so.4 -l:libsodium.so.23 -l:libz.so.1 -o $(BUILD)/test-depot
+	@$(BUILD)/test-depot
+
 dol:
 	$(BUILD_MAKE) $(OUTPUT).dol
 gci:
@@ -163,8 +192,10 @@ DEPENDS	:=	$(OFILES:.o=.d)
 #---------------------------------------------------------------------------------
 $(OUTPUT).dol: $(OUTPUT).elf
 $(OUTPUT).elf: $(OFILES)
+$(OFILES): $(DEPSDIR)/../ipl.ld $(DEPSDIR)/../Makefile
 
 $(OFILES_SOURCES) : $(HFILES)
+browser.o: $(wildcard $(DEPSDIR)/../.catalog/catalog.h)
 
 #---------------------------------------------------------------------------------
 # GCI
