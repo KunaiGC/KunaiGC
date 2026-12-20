@@ -1,5 +1,7 @@
 #include "system_tools.h"
 #include "etc/console_io.h"
+#include "etc/ipl_boot.h"
+#include "packages/catalog.h"
 #include "kunaigc/kunaigc.h"
 #include "packages/storage_menu.h"
 #include "ui.h"
@@ -203,35 +205,95 @@ static void inspect_rom(bool dump)
     report(dump ? "IPL backup verified" : "Original IPL", detail);
 }
 
-static void *boot_image(void)
+static const IplRevision *pending_ipl;
+
+void *try_default_ipl(void) { return default_ipl(&pending_ipl); }
+
+static void *boot_image(bool assign)
 {
-    const Storage *card = select_card("Boot plain IPL", false);
-    BootPath path;
-    if (!card || !select_backup(card, path, IPL_BYTES))
+    const Storage *card = select_card(assign ? "Set default IPL" : "Boot plain IPL", false);
+    IplTarget target = {0};
+    if (!card || !select_backup(card, target.path, IPL_BYTES))
         return NULL;
-    ui_busy("Checking IPL", path);
-    uint8_t *image = allocate_dol(IPL_BYTES);
-    if (!image || !read_exact(card->read, path, image, IPL_BYTES)) {
-        free(image);
-        message("Cannot read the complete IPL.");
-        return NULL;
-    }
-    const IplRevision *rev = ipl_revision(image, IPL_BYTES);
-    if (!rev || !wrap_bs2(image, IPL_BYTES, rev)) {
-        free(image);
-        message("Unrecognized BS2. Select a supported plain 2 MiB IPL. Raw ROM backups cannot boot "
-                "here.");
+    snprintf(target.device, sizeof(target.device), "%s", card->name);
+    ui_busy("Checking IPL", target.path);
+    const IplRevision *rev;
+    void *image = load_plain_ipl(&target, false, &rev);
+    if (!image) {
+        message("Cannot load this IPL. Select a supported plain 2 MiB IPL. Raw ROM backups cannot "
+                "boot here.");
         return NULL;
     }
-    char info[400];
-    snprintf(info, sizeof(info),
-             "%s    %s video\n%s\n\nExperimental RAM boot. A different TV standard may cause a "
-             "blank screen. The IPL can change SRAM settings.",
-             rev->name, video_names[rev->tv], path);
-    if (!confirm("Start IPL from RAM?", info)) {
+    char info[520];
+    snprintf(info, sizeof(info), "%s    %s video    %s\n%s\n\n%s", rev->name, video_names[rev->tv],
+             target.device, target.path,
+             assign ? "Boot this IPL before the default DOL. Hold Z for the menu. The image stays "
+                      "on the card."
+                    : "Experimental RAM boot. A different TV standard may cause a blank screen. "
+                      "The IPL can change SRAM settings.");
+    if (!confirm(assign ? "Set as default IPL?" : "Start IPL from RAM?", info)) {
         free(image);
         return NULL;
     }
+    if (assign) {
+        free(image);
+        ui_busy("Saving default IPL", "Keep power on.");
+        const char *error = internal_set_ipl(&target);
+        refresh_flash();
+        message(error ? error : "Default IPL saved. Your DOL assignments are kept as fallback.");
+        return NULL;
+    }
+    pending_ipl = rev;
+    return image;
+}
+
+static void *ipl_menu(void)
+{
+    static const char *const items[] = {"Inspect original IPL", "Backup original IPL",
+                                        "Boot plain IPL once", "Set default IPL",
+                                        "Clear default IPL"};
+    unsigned pos = 0;
+    for (;;) {
+        IplTarget target;
+        bool active = internal_ipl_target(&target);
+        for (;;) {
+            ui_page("IPL Manager", "RAM boot is experimental");
+            for (unsigned i = 0; i < 5; ++i)
+                ui_item(i, i == pos,
+                        i < 2    ? CHIP
+                        : i == 2 ? PLAY
+                                 : CARD,
+                        items[i], i == 3 ? (active ? target.device : "Off") : "");
+            ui_hint(0, active ? target.path : "No default IPL. Normal DOL boot is active.");
+            ui_hint(1, "Use a plain 2 MiB image. Hold Z at startup to change the default.");
+            ui_controls("Open", "Back", NAV_MOVE);
+            u16 keys = ui_wait();
+            if (keys & PAD_BUTTON_B)
+                return NULL;
+            pos = ui_move(pos, 5, keys);
+            if (keys & PAD_BUTTON_A)
+                break;
+        }
+        if (pos < 2)
+            inspect_rom(pos == 1);
+        else if (pos == 2 || pos == 3) {
+            void *image = boot_image(pos == 3);
+            if (image)
+                return image;
+        } else if (confirm("Clear default IPL?",
+                           "Restore normal DOL boot? The IPL file and all hotkeys are kept.")) {
+            const char *error = internal_set_ipl(NULL);
+            refresh_flash();
+            message(error ? error : "Normal DOL boot restored.");
+        }
+    }
+}
+
+void prepare_ipl_video(void)
+{
+    const IplRevision *rev = pending_ipl;
+    if (!rev)
+        return;
     VIDEO_SetBlack(true);
     VIDEO_Configure(rev->tv == PAL_TV    ? &TVPal528IntDf
                     : rev->tv == MPAL_TV ? &TVMpal480IntDf
@@ -242,7 +304,6 @@ static void *boot_image(void)
                                   : rev->tv == MPAL_TV ? VI_MPAL
                                                        : VI_NTSC;
     DCFlushRange((void *)0x800000cc, 4);
-    return image;
 }
 
 static void system_info(void)
@@ -288,22 +349,14 @@ void *system_tools(void)
 {
     static const char *const tools[] = {"IPL Manager", "SRAM Manager", "System Information",
                                         "Kunai Hardware"};
-    static const char *const ipl[] = {"Inspect original IPL", "Backup original IPL",
-                                      "Boot plain IPL from card"};
     for (;;) {
         int action = choose("System Tools", tools, 4, "Backups use SD or MMCE.");
         if (action < 0)
             return NULL;
         if (action == 0) {
-            int option =
-                choose("IPL Manager", ipl, 3, "Retail IPL images only. RAM boot is experimental.");
-            if (option == 0 || option == 1)
-                inspect_rom(option == 1);
-            else if (option == 2) {
-                void *image = boot_image();
-                if (image)
-                    return image;
-            }
+            void *image = ipl_menu();
+            if (image)
+                return image;
         } else if (action == 1)
             sram_menu();
         else if (action == 2)

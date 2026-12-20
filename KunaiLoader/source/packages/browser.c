@@ -1,7 +1,7 @@
 #include "../ui.h"
 #include "catalog.h"
 #include "storage_menu.h"
-#include "../etc/internal.h"
+#include "../etc/ipl_boot.h"
 #include "../etc/update.h"
 #include "../kunaigc/kunaigc.h"
 #include <gccore.h>
@@ -94,6 +94,14 @@ static const Storage devices[] = {
 #define DEVICES (sizeof(devices) / sizeof(devices[0]))
 
 _Static_assert(PAGE_ROWS == UI_PAGE, "DOL and menu page sizes must agree");
+const Storage *card_named(const char *name)
+{
+    for (size_t i = 0; i < DEVICES; ++i)
+        if (!strcmp(name, devices[i].name))
+            return devices + i;
+    return NULL;
+}
+
 static const char *boot_device = "";
 static const char *filename(const char *path)
 {
@@ -107,6 +115,11 @@ const char *boot_preview(BootPath app)
     static const unsigned order[] = {3, 1, 2, 0, 4};
     _Static_assert(sizeof(order) / sizeof(*order) == DEVICES, "Update boot preview order");
     BootPath path;
+    boot_device = preview_ipl(app);
+    if (boot_device) {
+        ui_status(boot_device, net_gethostip() != 0);
+        return boot_device;
+    }
     boot_device = "";
     strcpy(app, "No boot DOL");
     for (unsigned i = 0; i <= DEVICES; i++) {

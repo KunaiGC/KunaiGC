@@ -11,7 +11,9 @@ It polls both slots, checking B first, so an idle adapter in B does not
 block a sender in A. Press Z while waiting to enter the menu. A failed
 upload or disconnected adapter lets the boot search continue.
 
-After USB, hold START to try internal `swiss.dol`. An explicit LittleFS
+After USB, hold START to try internal `swiss.dol` and skip the default IPL.
+With no boot shortcut, a configured IPL is tried before the DOL search.
+An explicit LittleFS
 assignment for the selected key (or Default) takes priority over SD and
 MMCE. Missing or invalid internal targets fall through to SD Gecko B,
 MMCE B, SD Gecko A, MMCE A, then SD2SP2.
@@ -33,7 +35,8 @@ Hold Z to open the graphical menu. Up/Down moves the highlight, A opens the
 selection and B goes back. The white arrows on each D-pad icon show the
 active directions. Left/Right moves by five entries on paged lists.
 B on the home screen resumes normal boot. The default preview shows the
-first valid internal default or card DOL in boot order, excluding USB and the internal START slot.
+verified default IPL when available, otherwise the first valid internal or
+card DOL. The preview excludes USB and the internal START slot.
 The network indicator reflects the current IP configuration. Opening the
 menu alone does not start DHCP.
 
@@ -51,7 +54,7 @@ the reads. Inspect shows CRC32, SHA-256 and the revision when recognized.
 Backup saves the original ROM bytes without decryption. Press B to cancel
 during the read. The loader never writes to the original IPL ROM.
 
-**Boot plain IPL from card** is experimental. Select a plain 2 MiB `.bin`
+**Boot plain IPL once** is experimental. Select a plain 2 MiB `.bin`
 image from SD or MMCE. The loader recognizes retail BS2 revisions by
 length and XXH3, selects the corresponding video standard and uses its
 low-memory DOL relocator to start BS2 from RAM after START confirmation.
@@ -60,6 +63,15 @@ Supported revisions are NTSC 1.0, 1.1 and both 1.2 variants, PAL 1.0 and
 The loader does not change the NTSC-U/J hardware region or patch disc
 checks. A different TV standard can cause a blank display. Back up SRAM
 first because the running IPL can change settings.
+
+**Set default IPL** in System Tools → IPL Manager saves the selected
+device, file path and SHA-256 digest in `/KUNAIGC/ipl-v1.cfg` on LittleFS
+after START confirmation. The image stays on the card. Test it once before
+making it the default. KunaiLoader checks the full image and BS2 revision at
+each boot. If the device is unavailable or the image changes, the previous
+DOL boot order applies. USB Gecko, START and button assignments still take
+priority. Hold Z to return to the menu and choose **Clear default IPL** to
+remove the preference without deleting the image or changing any DOL assignments.
 
 **SRAM Manager** saves 64-byte backups. In the editor, use Up/Down to
 select language, sound, progressive scan, PAL60 or horizontal position.

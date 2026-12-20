@@ -9,3 +9,12 @@ void *internal_load(const char *path);
 void *internal_boot(unsigned key);
 bool internal_space(unsigned *free_kib, unsigned *total_kib);
 const char *internal_delete(const char *path);
+
+// A small reference on LittleFS. The 2 MiB IPL always stays on the card.
+typedef struct {
+    char device[16];
+    BootPath path;
+    uint8_t digest[32];
+} IplTarget;
+bool internal_ipl_target(IplTarget *target);
+const char *internal_set_ipl(const IplTarget *target);

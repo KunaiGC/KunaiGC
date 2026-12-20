@@ -134,8 +134,8 @@ test: dol
 	@$(BUILD)/test-system
 	@cd $(BUILD) && cc -std=gnu11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
         -Wl,--gc-sections -idirafter $(LIBOGC_INC) -idirafter $(DEVKITPRO)/portlibs/ppc/include \
-        -DXXH_INLINE_ALL -DXXH_VECTOR=XXH_SCALAR ../tests/system_ui.c ../source/etc/system_data.c ../source/art.S \
-        -l:libz.so.1 -o test-system-ui
+        -DXXH_INLINE_ALL -DXXH_VECTOR=XXH_SCALAR ../tests/system_ui.c ../source/etc/system_data.c ../source/etc/dol.c ../source/art.S \
+        -l:libz.so.1 -l:libcrypto.so.3 -o test-system-ui
 	@$(BUILD)/test-system-ui
 	@cd $(BUILD) && cc -std=gnu11 -Wall -Wextra -Werror $(TEST_FLAGS) -I../tests/mock \
         -idirafter $(DEVKITPRO)/portlibs/ppc/include ../tests/ui.c ../source/art.S -l:libz.so.1 -o test-ui

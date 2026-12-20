@@ -10,6 +10,49 @@ static bool fail_backup;
 static unsigned backup_count, write_count;
 static Sram current;
 static const Storage card = {.name = "MMCE A"};
+static IplTarget saved_target;
+static bool configured, missing, changed, unsupported;
+static unsigned settings_writes;
+
+// Stand in for a known retail image with a synthetic BS2 header. The
+// production allowlist and rejection of unknown data are tested in system.c.
+static const IplRevision *fixture_revision(const uint8_t *image, size_t size)
+{
+    assert(image && size == IPL_BYTES);
+    return unsupported ? NULL : rom_revision(0x4F319F43);
+}
+#define ipl_revision fixture_revision
+#include "../source/etc/ipl_boot.c"
+#undef ipl_revision
+
+// Host test uses OpenSSL's SHA-256. The console links libsodium.
+extern unsigned char *SHA256(const unsigned char *, size_t, unsigned char *);
+int crypto_hash_sha256(unsigned char *out, const unsigned char *in, unsigned long long size)
+{
+    return SHA256(in, size, out) == out ? 0 : -1;
+}
+
+const Storage *card_named(const char *name) { return !strcmp(name, card.name) ? &card : NULL; }
+void *allocate_dol(uint64_t size) { return malloc(size); }
+bool internal_ipl_target(IplTarget *target)
+{
+    *target = saved_target;
+    return configured;
+}
+const char *internal_set_ipl(const IplTarget *target)
+{
+    ++settings_writes;
+    configured = target != NULL;
+    if (target)
+        saved_target = *target;
+    return NULL;
+}
+void refresh_flash(void) {}
+bool read_ipl(uint8_t *image)
+{
+    (void)image;
+    return false;
+}
 
 void VIDEO_SetNextFramebuffer(void *fb) { front = fb; }
 void *VIDEO_GetCurrentFramebuffer(void) { return front; }
@@ -38,17 +81,30 @@ bool write_sram(const Sram *before, const Sram *after)
 }
 const Storage *select_card(const char *title, bool writing)
 {
-    assert(title && writing);
+    assert(title);
+    (void)writing;
     return &card;
 }
 bool select_backup(const Storage *device, BootPath path, size_t size)
 {
-    assert(device == &card && size == SRAM_BYTES);
-    strcpy(path, "/sram.bin");
+    assert(device == &card && (size == SRAM_BYTES || size == IPL_BYTES));
+    strcpy(path, size == IPL_BYTES ? "/ipl/pal.bin" : "/sram.bin");
     return true;
 }
 bool read_exact(DISC_INTERFACE *device, const char *path, void *out, size_t size)
 {
+    if (size == IPL_BYTES) {
+        assert(!strcmp(path, "/ipl/pal.bin"));
+        if (missing)
+            return false;
+        uint8_t *image = out;
+        memset(image, 0, size);
+        uint32_t bss = 0x812fffe0u + rom_revision(0x4F319F43)->bs2_size;
+        for (int i = 0; i < 4; ++i)
+            image[0x800 + i] = bss >> (24 - 8 * i);
+        image[size - 1] = changed;
+        return true;
+    }
     assert(!device && !strcmp(path, "/sram.bin") && size == SRAM_BYTES);
     Sram saved = {0};
     sram_checksum(&saved);
@@ -76,6 +132,38 @@ int main(int argc, char **argv)
     GXRModeObj mode = {.fbWidth = 640, .xfbHeight = 480};
     ui_init(&mode);
     ui_flash(872, 1792);
+    keys = (u16[]){PAD_BUTTON_UP, PAD_BUTTON_UP, PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    assert(!ipl_menu() && !*keys && !configured && !settings_writes);
+    keys = (u16[]){PAD_BUTTON_UP,
+                   PAD_BUTTON_UP,
+                   PAD_BUTTON_A,
+                   PAD_BUTTON_START,
+                   PAD_BUTTON_B,
+                   PAD_BUTTON_B,
+                   0};
+    assert(!ipl_menu() && !*keys && configured && settings_writes == 1 && !pending_ipl);
+    if (argc == 2 && !strcmp(argv[1], "--capture")) {
+        FILE *f = fopen("build/gui-ipl.yuv", "wb");
+        assert(f && fwrite(front, 1, 480 * STRIDE, f) == 480 * STRIDE);
+        fclose(f);
+    }
+    BootPath app;
+    assert(!strcmp(preview_ipl(app), card.name) && !strcmp(app, "IPL PAL 1.0"));
+    void *image = try_default_ipl();
+    assert(image && pending_ipl && pending_ipl->tv == PAL_TV);
+    free(image);
+    changed = true;
+    assert(!try_default_ipl() && !pending_ipl && !preview_ipl(app));
+    changed = false;
+    missing = true;
+    assert(!try_default_ipl() && !pending_ipl);
+    missing = false;
+    unsupported = true;
+    assert(!try_default_ipl() && !pending_ipl);
+    unsupported = false;
+    keys = (u16[]){PAD_BUTTON_UP, PAD_BUTTON_A, PAD_BUTTON_START, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    assert(!ipl_menu() && !*keys && !configured && settings_writes == 2 && !try_default_ipl());
+    puts("Default IPL selection, cancellation, digest mismatch, missing media and clearing passed");
     current.bytes[19] = 5;
     sram_checksum(&current);
     keys = (u16[]){PAD_BUTTON_RIGHT, PAD_BUTTON_B, 0};

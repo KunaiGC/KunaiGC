@@ -140,24 +140,22 @@ void *internal_boot(unsigned key)
     return payload;
 }
 
-static const char *save_binding(unsigned key, const char *path)
+static const char *store_setting(const char *target, const void *data, size_t length)
 {
-    const char *target = boot_keys[key].config;
-    if (!path)
-        return lfs_remove(&lfs, target) ? "Cannot clear internal assignment." : NULL;
-    if (!read_dol(path, NULL))
-        return "Invalid or protected internal DOL.";
+    if (!data) {
+        int result = lfs_remove(&lfs, target);
+        return result && result != LFS_ERR_NOENT ? "Cannot clear internal assignment." : NULL;
+    }
     int err = lfs_mkdir(&lfs, "/KUNAIGC");
     if (err && err != LFS_ERR_EXIST)
         return "Cannot create internal settings folder.";
-    // LittleFS rename atomically replaces the old binding after close.
+    // LittleFS rename atomically replaces the old setting after close.
     const char *tmp = "/KUNAIGC/assignment.tmp";
     lfs_file_t file;
     if (lfs_file_open(&lfs, &file, tmp, LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC))
         return "Cannot stage internal assignment.";
-    lfs_ssize_t n = lfs_file_write(&lfs, &file, path, strlen(path));
-    if (lfs_file_close(&lfs, &file) || n != (lfs_ssize_t)strlen(path) ||
-        lfs_rename(&lfs, tmp, target)) {
+    lfs_ssize_t n = lfs_file_write(&lfs, &file, data, length);
+    if (lfs_file_close(&lfs, &file) || n != (lfs_ssize_t)length || lfs_rename(&lfs, tmp, target)) {
         lfs_remove(&lfs, tmp);
         return "Cannot save internal assignment.";
     }
@@ -168,7 +166,9 @@ const char *internal_set_key(unsigned key, const char *path)
 {
     if (key >= KEY_COUNT || !mount_flash())
         return "Cannot access internal flash.";
-    const char *error = save_binding(key, path);
+    const char *error = path && !read_dol(path, NULL)
+                            ? "Invalid or protected internal DOL."
+                            : store_setting(boot_keys[key].config, path, path ? strlen(path) : 0);
     lfs_unmount(&lfs);
     return error;
 }
@@ -205,6 +205,45 @@ const char *internal_delete(const char *path)
                 error = "DOL deleted. Check internal hotkeys for stale assignments.";
         }
     }
+    lfs_unmount(&lfs);
+    return error;
+}
+
+static const char ipl_setting[] = "/KUNAIGC/ipl-v1.cfg";
+
+static bool valid_target(const IplTarget *target)
+{
+    size_t n = strnlen(target->path, sizeof(target->path));
+    return target->device[0] && memchr(target->device, 0, sizeof(target->device)) && n > 5 &&
+           n < sizeof(target->path) && target->path[0] == '/' &&
+           !strcasecmp(target->path + n - 4, ".bin") && !strpbrk(target->path, ":\\") &&
+           !strstr(target->path, "//") && !strstr(target->path, "/../") &&
+           !strstr(target->path, "/./");
+}
+
+bool internal_ipl_target(IplTarget *target)
+{
+    if (!mount_flash())
+        return false;
+    lfs_file_t file;
+    bool ok = lfs_file_open(&lfs, &file, ipl_setting, LFS_O_RDONLY) == 0;
+    if (ok) {
+        ok = lfs_file_size(&lfs, &file) == sizeof(*target) &&
+             lfs_file_read(&lfs, &file, target, sizeof(*target)) == sizeof(*target) &&
+             valid_target(target);
+        ok = lfs_file_close(&lfs, &file) == 0 && ok;
+    }
+    lfs_unmount(&lfs);
+    return ok;
+}
+
+const char *internal_set_ipl(const IplTarget *target)
+{
+    if (target && !valid_target(target))
+        return "Invalid IPL device or path.";
+    if (!mount_flash())
+        return "Cannot access internal flash.";
+    const char *error = store_setting(ipl_setting, target, sizeof(*target));
     lfs_unmount(&lfs);
     return error;
 }

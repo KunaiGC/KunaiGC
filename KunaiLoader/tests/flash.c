@@ -140,6 +140,14 @@ int main(void)
     assert(!internal_default(path) && !internal_boot(KEY_X));
     assert(!internal_set_key(KEY_X, "/apps/test.dol"));
     assert(!internal_set_key(KEY_DEFAULT, "/apps/test.dol"));
+    IplTarget ref = {.device = "SD2SP2", .path = "/ipl/pal.bin", .digest = {1, 2, 3}}, loaded;
+    assert(!internal_ipl_target(&loaded));
+    assert(!internal_set_ipl(&ref));
+    assert(internal_ipl_target(&loaded) && !memcmp(&ref, &loaded, sizeof(ref)));
+    strcpy(loaded.path, "/../bad.bin");
+    assert(internal_set_ipl(&loaded));
+    assert(internal_ipl_target(&loaded) && !memcmp(&ref, &loaded, sizeof(ref)));
+    assert(!internal_set_ipl(NULL) && !internal_ipl_target(&loaded));
     assert(internal_default(path) && !strcmp(path, "/apps/test.dol"));
     assert(internal_keys(&map) && !strcmp(map.bindings[KEY_X], path));
     void *payload = internal_boot(KEY_X);

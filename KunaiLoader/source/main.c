@@ -133,6 +133,8 @@ static void *find_payload(u16 buttons)
         }
     }
     void *dol = buttons & PAD_BUTTON_START ? internal_load("/swiss.dol") : NULL;
+    if (!dol && key == KEY_DEFAULT && !(buttons & PAD_BUTTON_START))
+        dol = try_default_ipl();
     if (!dol)
         dol = internal_boot(key);
     if (!dol)
@@ -224,6 +226,7 @@ int main(void)
     while (ui_held() & PAD_BUTTON_DOWN)
         VIDEO_WaitVSync();
 
+    prepare_ipl_video();
     memcpy((void *)STUB_ADDR, stub, stub_size);
     DCFlushRange((void *)STUB_ADDR, stub_size);
     ICInvalidateRange((void *)STUB_ADDR, stub_size);

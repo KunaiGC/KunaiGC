@@ -203,3 +203,9 @@ bool internal_space(unsigned *available, unsigned *total_kib)
     *total_kib = 1792;
     return true;
 }
+
+const char *preview_ipl(BootPath app)
+{
+    (void)app;
+    return NULL;
+}
