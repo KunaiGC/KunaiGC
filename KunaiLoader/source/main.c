@@ -1,5 +1,6 @@
 #include "system_tools.h"
 #include "ui.h"
+#include "etc/menu_video.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <sdcard/gcsd.h>
@@ -157,36 +158,6 @@ int main(void)
     capture_update();
     VIDEO_Init();
     PAD_Init();
-    GXRModeObj *rmode = VIDEO_GetPreferredMode(NULL);
-    // A previous loader may have left VI in a 240/288-line double-strike mode.
-    if (rmode->xfbHeight < 480) {
-        switch (rmode->viTVMode >> 2) {
-        case VI_PAL:
-        case VI_DEBUG_PAL:
-            rmode = &TVPal576IntDfScale;
-            break;
-        case VI_EURGB60:
-            rmode = &TVEurgb60Hz480IntDf;
-            break;
-        case VI_MPAL:
-            rmode = &TVMpal480IntDf;
-            break;
-        default:
-            rmode = &TVNtsc480IntDf;
-            break;
-        }
-    }
-    VIDEO_Configure(rmode);
-    VIDEO_ClearFrameBuffer(rmode, __xfb, COLOR_BLACK);
-    VIDEO_SetNextFramebuffer(__xfb);
-    VIDEO_SetBlack(false);
-    VIDEO_Flush();
-    VIDEO_WaitVSync();
-    if (rmode->viTVMode & VI_NON_INTERLACE)
-        VIDEO_WaitVSync();
-
-    ui_init(rmode);
-    kunai_disable();
     // Controller initialization is asynchronous. Give held shortcuts a
     // short detection window without waiting forever on an empty port.
     u16 buttons = 0;
@@ -194,6 +165,20 @@ int main(void)
         VIDEO_WaitVSync();
         buttons = ui_held();
     }
+    unsigned tv = VIDEO_GetPreferredMode(NULL)->viTVMode >> 2;
+    GXRModeObj *rmode = menu_video_mode(tv, VIDEO_HaveComponentCable(), buttons);
+    VIDEO_Configure(rmode);
+    VIDEO_ClearFrameBuffer(rmode, __xfb, COLOR_BLACK);
+    VIDEO_SetNextFramebuffer(__xfb);
+    VIDEO_SetBlack(false);
+    VIDEO_Flush();
+    // A scan-mode change may need a second retrace to latch.
+    VIDEO_WaitVSync();
+    if (VIDEO_GetCurrentFramebuffer() != __xfb)
+        VIDEO_WaitVSync();
+
+    ui_init(rmode);
+    kunai_disable();
     void *dol = NULL;
     for (;;) {
         dol = gecko_boot(&buttons);

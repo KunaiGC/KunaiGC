@@ -21,8 +21,15 @@ MMCE B, SD Gecko A, MMCE A, then SD2SP2.
 Hold A, B, X, Y, Left, Right or Up during boot to use an assignment.
 With no shortcut held, the **Default** assignment applies. Down pauses
 handoff, Z opens the KunaiGC menu and START retains its internal boot slot.
-The menu follows the preferred video mode, including PAL and progressive
-scan settings. It uses two framebuffers and keeps text inside TV-safe margins.
+
+The menu automatically selects progressive scan when libogc2 detects a
+component-capable output, even with progressive scan disabled in SRAM.
+NTSC, MPAL and PAL60 use 480p, and PAL50 uses 576p. Standard analog AV
+uses 480i or 576i. Hold **L** at power-on to force interlaced output for
+this boot, or **L + Z** to open the menu in that mode if the screen stays
+black. Check the active mode in **System Tools → System Information**.
+This does not change SRAM settings. Launched software can select its own
+video mode. The menu uses two framebuffers and TV-safe margins.
 Opening the menu does not write a counter to flash. All four ports work for
 shortcuts, menus and download cancellation.
 

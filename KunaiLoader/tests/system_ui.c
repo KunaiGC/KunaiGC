@@ -2,6 +2,25 @@
 #include <assert.h>
 #include "../source/system_tools.c"
 #include "../source/ui.c"
+#include "../source/etc/menu_video.h"
+
+GXRModeObj TVPal576ProgScale, TVPal576IntDfScale, TVEurgb60Hz480Prog, TVEurgb60Hz480IntDf;
+GXRModeObj TVMpal480IntDf, TVNtsc480Prog, TVNtsc480IntDf;
+
+static void test_video_modes(void)
+{
+    assert(menu_video_mode(VI_PAL, true, PAD_TRIGGER_Z) == &TVPal576ProgScale);
+    assert(menu_video_mode(VI_PAL, false, 0) == &TVPal576IntDfScale);
+    assert(menu_video_mode(VI_DEBUG_PAL, true, PAD_TRIGGER_L | PAD_TRIGGER_Z) == &TVPal576IntDfScale);
+    assert(menu_video_mode(VI_EURGB60, true, 0) == &TVEurgb60Hz480Prog);
+    assert(menu_video_mode(VI_EURGB60, false, 0) == &TVEurgb60Hz480IntDf);
+    assert(menu_video_mode(VI_NTSC, true, 0) == &TVNtsc480Prog);
+    assert(menu_video_mode(VI_NTSC, true, PAD_TRIGGER_L) == &TVNtsc480IntDf);
+    assert(menu_video_mode(VI_NTSC, false, 0) == &TVNtsc480IntDf);
+    assert(menu_video_mode(VI_MPAL, true, 0) == &TVNtsc480Prog);
+    assert(menu_video_mode(VI_MPAL, false, 0) == &TVMpal480IntDf);
+    puts("AV, component, PAL50/60, MPAL, NTSC and interlaced override passed");
+}
 
 u8 __xfb[640 * 576 * 2], __xfb_back[640 * 576 * 2];
 static void *front;
@@ -146,6 +165,7 @@ void message(const char *detail) { report("KunaiLoader", detail); }
 
 int main(int argc, char **argv)
 {
+    test_video_modes();
     GXRModeObj mode = {.fbWidth = 640, .xfbHeight = 480};
     ui_init(&mode);
     ui_flash(872, 1792);

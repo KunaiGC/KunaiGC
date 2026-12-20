@@ -359,9 +359,10 @@ static void system_info(void)
         snprintf(bias, sizeof(bias), "%d seconds", (int32_t)value);
     }
     snprintf(detail, sizeof(detail),
-             "Console type    %08X    Video    %s\nFlash JEDEC    %06X\nRTC    %s\nRTC bias    "
+             "Console type    %08X    Video    %s %u%c\nFlash JEDEC    %06X\nRTC    %s\nRTC bias    "
              "%s\nSRAM    %s\n\nSlot A    %s\nSlot B    %s\nEXI 2    %s",
-             (unsigned)SYS_GetConsoleType(), mode, flash, rtc, bias,
+             (unsigned)SYS_GetConsoleType(), mode, tv == VI_PAL ? 576u : 480u,
+             VIDEO_GetScanMode() == VI_PROGRESSIVE ? 'p' : 'i', flash, rtc, bias,
              !ok              ? "Unavailable"
              : sram_valid(&s) ? "Settings checksum OK"
                               : "Invalid settings",
