@@ -21,20 +21,51 @@ static int channel(DISC_INTERFACE *disc)
     return (disc == &mmce_a || disc == &mmce_write_a) ? EXI_CHANNEL_0 : EXI_CHANNEL_1;
 }
 
+enum { PROBE_MS = 650, LOAD_MS = 5000, SECTOR_MS = 1000 };
+static bool first_read[2];
+
+static void settle(void);
+
 static bool startup(DISC_INTERFACE *disc)
 {
     int chan = channel(disc);
     u64 start = gettime();
-    s32 result;
-    // Allow for EXI's 300 ms insertion debounce.
-    while ((result = MMCE_ProbeEx(chan)) == MMCE_RESULT_BUSY) {
-        if (diff_msec(start, gettime()) >= 500)
+    bool identified = false;
+    unsigned id_attempts = 0;
+    first_read[chan] = false;
+    do {
+        s32 result = MMCE_ProbeEx(chan);
+        if (result == MMCE_RESULT_READY) {
+            u32 id;
+            settle();
+            result = MMCE_GetDeviceID(chan, &id);
+            if (result == MMCE_RESULT_READY) {
+                if ((u16)id < 0x0101 || (u16)id == 0xffff)
+                    return false;
+                // FlipperMCE answers ID before the card image is loaded.
+                // Its pre-loop ignores all other commands, then drops SENSE
+                // for 10 ms and reappears with a 300 ms EXI debounce.
+                identified = true;
+                u8 mode;
+                settle();
+                if (MMCE_GetAccessMode(chan, &mode) == MMCE_RESULT_READY &&
+                    (mode == MMCE_MODE_READONLY || mode == MMCE_MODE_READWRITE) &&
+                    EXI_Probe(chan)) {
+                    first_read[chan] = disc == &mmce_a || disc == &mmce_b;
+                    return true;
+                }
+            } else if (!identified && ++id_attempts >= 3) {
+                return false;
+            }
+        } else if (result == MMCE_RESULT_WRONGDEVICE) {
             return false;
-        usleep(1000);
-    }
-    u32 id;
-    return result == MMCE_RESULT_READY && MMCE_GetDeviceID(chan, &id) == MMCE_RESULT_READY &&
-           (u16)id >= 0x0101 && (u16)id != 0xffff;
+        } else if (result == MMCE_RESULT_NOCARD && !identified &&
+                   diff_msec(start, gettime()) >= 30) {
+            return false;
+        }
+        usleep(10000);
+    } while (diff_msec(start, gettime()) < (identified ? LOAD_MS : PROBE_MS));
+    return false;
 }
 
 static bool inserted(DISC_INTERFACE *disc) { return EXI_Probe(channel(disc)); }
@@ -80,50 +111,96 @@ static bool lock_slot(int chan)
     return true;
 }
 
+// Acknowledge only INT. EXI must see EXTINT to invalidate its cached
+// device ID and debounce a reinserted card, including after writer shutdown.
+static void clear_ready(int chan)
+{
+    volatile u32 *csr = MMCE_CSR(chan);
+#ifdef MMCE_ACK
+    MMCE_ACK(csr);
+#else
+    *csr = (*csr & (0x3FFF & ~EXI_STATUS)) | EXI_INT;
+#endif
+}
+
+static bool wait_ready(int chan, unsigned timeout, bool reattach)
+{
+    volatile u32 *csr = MMCE_CSR(chan);
+    u64 start = gettime();
+    do {
+        u32 status = *csr;
+        if (!reattach && (status & (EXI_EXTINT | EXI_EXT)) != EXI_EXT)
+            return false;
+        if ((status & (EXI_INT | EXI_EXT)) == (EXI_INT | EXI_EXT)) {
+            clear_ready(chan);
+            return true;
+        }
+        if (reattach)
+            usleep(1000);
+    } while (diff_msec(start, gettime()) < timeout);
+    return false;
+}
+
+static bool read_sector(int chan, u8 *out)
+{
+    // FlipperMCE allows 750 ms for the microSD operation. Reissuing the
+    // request too soon can consume a late interrupt from the previous one.
+    if (!wait_ready(chan, SECTOR_MS, false))
+        return false;
+    // FatFs metadata and partial reads may be unaligned. Keep each sector
+    // a single DMA transfer instead of mixing EXI immediate and DMA reads.
+    u8 bounce[512] __attribute__((aligned(32)));
+    u8 *data = ((uintptr_t)out & 31) ? bounce : out;
+    u8 cmd[] = {0x8B, 0x21, 0x00};
+    if (!transfer(chan, cmd, sizeof(cmd), data, EXI_READ) ||
+        (*MMCE_CSR(chan) & (EXI_EXTINT | EXI_EXT)) != EXI_EXT)
+        return false;
+    if (data == bounce)
+        memcpy(out, bounce, 512);
+    return true;
+}
+
 static bool read_sectors(DISC_INTERFACE *disc, sec_t sector, sec_t count, void *buffer)
 {
     if (!count || count > UINT16_MAX || sector > UINT32_MAX - (count - 1))
         return false;
     int chan = channel(disc);
-    volatile u32 *csr = MMCE_CSR(chan);
-    u64 start;
-    if (!lock_slot(chan))
-        return false;
+    bool mounting = first_read[chan] && sector == 0;
+    first_read[chan] = false;
     u8 *out = buffer;
-    int retries = 3;
-    bool request = true;
-    while (count) {
-        if (request) {
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+        if (!lock_slot(chan))
+            return false;
+        if ((*MMCE_CSR(chan) & (EXI_EXTINT | EXI_EXT)) == EXI_EXT) {
             u8 cmd[] = {0x8B,        0x20,   sector >> 24, sector >> 16,
                         sector >> 8, sector, count >> 8,   count};
-            // INT and EXTINT are write-one-to-clear. Preserve the other controls.
-            *csr = (*csr & (0x3FFF & ~EXI_STATUS)) | EXI_INT | EXI_EXTINT;
-            if (!transfer(chan, cmd, sizeof(cmd), NULL, EXI_READ))
-                break;
-            request = false;
+            clear_ready(chan);
+            if (transfer(chan, cmd, sizeof(cmd), NULL, EXI_READ)) {
+                while (count && read_sector(chan, out)) {
+                    mounting = false;
+                    out += 512;
+                    ++sector;
+                    --count;
+                }
+            }
         }
-        start = gettime();
-        while (!(*csr & EXI_INT) && diff_msec(start, gettime()) < 100) {
+        bool changed = (*MMCE_CSR(chan) & (EXI_EXTINT | EXI_EXT)) != EXI_EXT;
+        EXI_Unlock(chan);
+        if (!count)
+            return !changed;
+        // EXI_Deselect may already have consumed EXTINT. Probe outside
+        // the lock, since libogc2 may need to acquire it to refresh the ID.
+        if (changed || !inserted(disc)) {
+            // Revalidate before the very first sector only. Never combine
+            // two media in one mounted volume or restart an exclusive write.
+            if (!mounting || !startup(disc))
+                return false;
+            mounting = false;
+            first_read[chan] = false;
         }
-        if ((*csr & (EXI_EXTINT | EXI_EXT)) != EXI_EXT)
-            break;
-        if (!(*csr & EXI_INT)) {
-            if (!retries--)
-                break;
-            request = true; // Reissue only the unread suffix after a lost command.
-            continue;
-        }
-        *csr = (*csr & (0x3FFF & ~EXI_STATUS)) | EXI_INT;
-        u8 cmd[] = {0x8B, 0x21, 0x00};
-        if (!transfer(chan, cmd, sizeof(cmd), out, EXI_READ) ||
-            (*csr & (EXI_EXTINT | EXI_EXT)) != EXI_EXT)
-            break;
-        out += 512;
-        ++sector;
-        --count;
+        // Reissue only the unread suffix after a lost command or failed DMA.
     }
-    EXI_Unlock(chan);
-    return count == 0;
+    return false;
 }
 
 #define MMCE_SLOT(chan, slot)                                                                      \
@@ -141,32 +218,13 @@ DISC_INTERFACE mmce_b = MMCE_SLOT(1, FEATURE_GAMECUBE_SLOTB);
 // Separate install interfaces keep all boot probes and menu previews shared.
 // Poll the same device interrupts as shared reads. A refused operation may
 // never assert INT, so do not enter the stock driver's unbounded MMCE_Sync.
-static bool wait_ready(int chan, unsigned timeout, bool reattach)
-{
-    volatile u32 *csr = MMCE_CSR(chan);
-    u64 start = gettime();
-    do {
-        u32 status = *csr;
-        if (!reattach && (status & (EXI_EXTINT | EXI_EXT)) != EXI_EXT)
-            return false;
-        if ((status & (EXI_INT | EXI_EXT)) == (EXI_INT | EXI_EXT)) {
-            *csr = (status & (0x3FFF & ~EXI_STATUS)) | EXI_INT | EXI_EXTINT;
-            return true;
-        }
-        if (reattach)
-            usleep(1000);
-    } while (diff_msec(start, gettime()) < timeout);
-    return false;
-}
-
 static bool change_mode(DISC_INTERFACE *disc, u8 mode)
 {
     int chan = channel(disc);
-    volatile u32 *csr = MMCE_CSR(chan);
     if (!lock_slot(chan))
         return false;
     u8 cmd[] = {0x8B, 0x02, mode};
-    *csr = (*csr & (0x3FFF & ~EXI_STATUS)) | EXI_INT | EXI_EXTINT;
+    clear_ready(chan);
     bool ok = transfer(chan, cmd, sizeof(cmd), NULL, EXI_WRITE) &&
               wait_ready(chan, 5000, mode == MMCE_MODE_READONLY);
     EXI_Unlock(chan);
@@ -194,12 +252,11 @@ static bool start_writer(DISC_INTERFACE *disc)
 static bool writer_write(DISC_INTERFACE *disc, sec_t sector, sec_t count, const void *data)
 {
     int chan = channel(disc);
-    volatile u32 *csr = MMCE_CSR(chan);
     if (!count || count > UINT16_MAX || sector > UINT32_MAX - (count - 1) || !lock_slot(chan))
         return false;
     u8 request[] = {0x8B, 0x22, sector >> 24, sector >> 16, sector >> 8, sector, count >> 8, count};
     u8 send[] = {0x8B, 0x23};
-    *csr = (*csr & (0x3FFF & ~EXI_STATUS)) | EXI_INT | EXI_EXTINT;
+    clear_ready(chan);
     bool ok =
         transfer(chan, request, sizeof(request), NULL, EXI_WRITE) && wait_ready(chan, 1000, false);
     const u8 *ptr = data;

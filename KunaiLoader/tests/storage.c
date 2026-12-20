@@ -1,10 +1,23 @@
 // Host test using the real FatFs, libogc2 declarations and a simulated EXI card.
 #include <assert.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static volatile unsigned regs[2];
+static unsigned long long ticks, image_ready, debounce_until, ready_at;
+static unsigned id_failures, mode_queries, slow_ms;
+static bool initial_drop, reconnect_mount, require_alignment, fail_dma;
+static int simulated_sleep(unsigned us)
+{
+    ticks += us / 1000;
+    return 0;
+}
+#include <unistd.h>
+#define usleep simulated_sleep
+// EXI status bits are write-one-to-clear, not ordinary RAM.
+#define MMCE_ACK(csr) (*(csr) &= ~EXI_INT)
 #define MMCE_CSR(chan) (&regs[chan])
 #include "../source/etc/mmce.c"
 
@@ -18,20 +31,37 @@ static bool locked, selected, silent, removed, lose_second;
 
 u64 gettime(void)
 {
-    static u64 ticks;
     assert(++ticks < 100000);
+    if (ready_at && ticks >= ready_at) {
+        regs[slot] |= EXI_INT;
+        ready_at = 0;
+    }
     return ticks;
 }
 
 u32 diff_msec(u64 start, u64 end) { return end - start; }
 s32 MMCE_ProbeEx(s32 ch)
 {
-    assert(ch == slot);
+    assert(ch == slot && !locked);
+    if (initial_drop && ticks >= image_ready) {
+        initial_drop = false;
+        debounce_until = ticks + 310;
+        return MMCE_RESULT_NOCARD;
+    }
+    if (ticks < debounce_until)
+        return MMCE_RESULT_BUSY;
+    regs[ch] = EXI_EXT;
     return MMCE_RESULT_READY;
 }
 s32 MMCE_GetDeviceID(s32 ch, u32 *id)
 {
     assert(ch == slot);
+    if (id_failures) {
+        --id_failures;
+        // A pending sector on older firmware can replace the ID after reset.
+        *id = 0x7d7d7d7d;
+        return MMCE_RESULT_WRONGDEVICE;
+    }
     *id = 0x38420000 | version;
     return MMCE_RESULT_READY;
 }
@@ -89,7 +119,16 @@ s32 EXI_ImmEx(s32 ch, void *data, u32 len, u32 mode)
         lba = ((u32)cmd[2] << 24) | (cmd[3] << 16) | (cmd[4] << 8) | cmd[5];
         remaining = (cmd[6] << 8) | cmd[7];
         assert(remaining && lba + remaining <= 128);
-        regs[ch] = EXI_EXT | (silent ? 0 : EXI_INT);
+        regs[ch] = EXI_EXT | (silent || ticks < image_ready ? 0 : EXI_INT);
+        if (reconnect_mount) {
+            assert(lba == 0);
+            reconnect_mount = false;
+            regs[ch] = EXI_EXT | EXI_EXTINT | EXI_INT;
+            debounce_until = ticks + 310;
+        } else if (slow_ms) {
+            regs[ch] = EXI_EXT;
+            ready_at = ticks + slow_ms;
+        }
     } else {
         assert(len == 3 && cmd[1] == 0x21 && cmd[2] == 0 && remaining);
         regs[ch] = EXI_EXT;
@@ -107,6 +146,12 @@ s32 EXI_DmaEx(s32 ch, void *data, u32 len, u32 mode)
         return 1;
     }
     assert(mode == EXI_READ);
+    if (fail_dma) {
+        fail_dma = false;
+        return 0;
+    }
+    if (require_alignment)
+        assert(!((uintptr_t)data & 31));
     memcpy(data, disk[lba++], 512);
     ++sectors;
     if (--remaining && !lose_second)
@@ -126,7 +171,13 @@ static bool write_sd(DISC_INTERFACE *dev, sec_t sector, sec_t count, const void 
 
 s32 MMCE_GetAccessMode(s32 chan, u8 *mode)
 {
-    assert(chan == slot);
+    assert(chan == slot && !locked);
+    ++mode_queries;
+    // During image loading the firmware answers ID but ignores Get Access Mode.
+    if (ticks < image_ready) {
+        *mode = 0xff;
+        return MMCE_RESULT_READY;
+    }
     *mode = exclusive && !refuse_mode ? MMCE_MODE_READWRITE : MMCE_MODE_READONLY;
     return MMCE_RESULT_READY;
 }
@@ -226,6 +277,38 @@ int main(void)
     silent = true;
     assert(!load_fat(&mmce_a, path) && requests == 4 && !locked);
     silent = false;
+    image_ready = ticks + 1200;
+    initial_drop = true;
+    int before = requests;
+    void *cold = load_boot(&mmce_a, KEY_DEFAULT);
+    assert(cold && !memcmp(cold, disk[4], 1024) && mode_queries && requests > before);
+    free(cold);
+    assert(!initial_drop && ticks >= debounce_until);
+    image_ready = ticks + 6000;
+    before = requests;
+    assert(!mmce_a.startup(&mmce_a) && ticks < image_ready && requests == before && !locked);
+    image_ready = 0;
+    id_failures = 1;
+    cold = load_boot(&mmce_a, KEY_DEFAULT);
+    assert(cold && !id_failures && !memcmp(cold, disk[4], 1024));
+    free(cold);
+    reconnect_mount = true;
+    cold = load_boot(&mmce_a, KEY_DEFAULT);
+    assert(cold && !memcmp(cold, disk[4], 1024) && !locked && !reconnect_mount);
+    free(cold);
+    slow_ms = 725;
+    require_alignment = true;
+    _Alignas(32) u8 unaligned[514] = {0};
+    before = requests;
+    assert(mmce_a.readSectors(&mmce_a, 4, 1, unaligned + 1));
+    assert(requests == before + 1 && !memcmp(unaligned + 1, disk[4], 512));
+    assert(!unaligned[0] && !unaligned[513]);
+    slow_ms = 0;
+    fail_dma = true;
+    before = requests;
+    assert(mmce_a.readSectors(&mmce_a, 5, 1, unaligned + 1));
+    assert(requests == before + 2 && !memcmp(unaligned + 1, disk[5], 512) && !locked);
+    puts("MMCE image loading, replug, slow SD and unaligned read tests passed");
     assert(!load_fat(&mmce_a, "/missing.dol"));
     removed = true;
     assert(!load_fat(&mmce_a, path) && !locked);

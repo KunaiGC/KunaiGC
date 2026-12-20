@@ -66,7 +66,11 @@ finishes. KunaiLoader unmounts FatFs and checks for shared mode before
 reporting success. The launched application controls its own access.
 
 The shared EXI reader is adapted from CubiBoot's `emu/mmce.c`.
-A missing ready interrupt retries the unread sectors up to three times.
+After identifying an MMCE device, KunaiLoader waits up to five seconds
+for the card image to load and the device to report its access mode.
+It can restart the initial sector-zero read after a reconnect. A card
+change during a file read aborts the load. Each sector has a one-second
+timeout, with up to three retries for the unread sectors.
 A failed read discards the payload and allows the next device to boot.
 Mode changes wait up to five seconds for the card interrupt. Each write
 waits for the final sector acknowledgement. An unconfirmed write is never
