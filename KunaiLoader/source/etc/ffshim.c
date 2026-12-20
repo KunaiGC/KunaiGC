@@ -148,6 +148,11 @@ bool read_keys(DISC_INTERFACE *device, KeyMap *map)
 
 bool list_dols(DISC_INTERFACE *device, const char *dir, unsigned page, DolPage *out)
 {
+    return list_files(device, dir, page, out, 0);
+}
+
+bool list_files(DISC_INTERFACE *device, const char *dir, unsigned page, DolPage *out, size_t bin_size)
+{
     FATFS fs;
     DIR dp;
     FILINFO info;
@@ -158,7 +163,11 @@ bool list_dols(DISC_INTERFACE *device, const char *dir, unsigned page, DolPage *
         unsigned skip = page * PAGE_ROWS;
         while ((ok = f_readdir(&dp, &info) == FR_OK) && info.fname[0]) {
             bool folder = (info.fattrib & AM_DIR) != 0;
-            if ((info.fattrib & (AM_HID | AM_SYS)) || (!folder && !is_dol(info.fname)) ||
+            size_t len = strlen(info.fname);
+            bool match = bin_size ? info.fsize == bin_size && len > 4 &&
+                                       !strcasecmp(info.fname + len - 4, ".bin")
+                                  : is_dol(info.fname);
+            if ((info.fattrib & (AM_HID | AM_SYS)) || (!folder && !match) ||
                 strlen(dir) + strlen(info.fname) + 1 >= sizeof(BootPath))
                 continue;
             if (skip) {
@@ -440,4 +449,41 @@ const char *install_key(DISC_INTERFACE *device, const char *path, const Bundle *
     if (!bundle->count || !valid_dol_path(path) || key > KEY_COUNT)
         return "Invalid assignment.";
     return install(device, path, bundle->files, dol_only ? 1 : bundle->count, key);
+}
+
+bool read_exact(DISC_INTERFACE *device, const char *path, void *out, size_t size)
+{
+    FATFS fs;
+    FIL file;
+    drive = device;
+    bool ok = f_mount(&fs, "", 1) == FR_OK && f_open(&file, path, FA_READ) == FR_OK;
+    if (ok) {
+        UINT got = 0;
+        ok = f_size(&file) == size && f_read(&file, out, size, &got) == FR_OK && got == size;
+        ok = f_close(&file) == FR_OK && ok;
+    }
+    return unmount_drive() && ok;
+}
+
+static bool verify_backup(DISC_INTERFACE *device, const InstallFile *file)
+{
+    FATFS fs;
+    drive = device;
+    bool ok = f_mount(&fs, "", 1) == FR_OK && identical(file);
+    return unmount_drive() && ok;
+}
+
+const char *save_verified(DISC_INTERFACE *reader, DISC_INTERFACE *writer, const char *path,
+                          const void *data, size_t size)
+{
+    InstallFile file = {.data = (void *)data, .size = size};
+    if (strlen(path) >= sizeof(file.path))
+        return "Backup path too long.";
+    strcpy(file.path, path);
+    if (verify_backup(reader, &file))
+        return NULL;
+    const char *error = save_fat(writer, path, data, size);
+    if (error)
+        return error;
+    return verify_backup(reader, &file) ? NULL : "Backup readback failed. Check the card.";
 }

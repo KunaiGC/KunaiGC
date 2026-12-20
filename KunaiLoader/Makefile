@@ -37,7 +37,7 @@ LDFLAGS		= -g $(MACHDEP) -Wl,--gc-sections,-Map,$(notdir $@).map -T$(DEPSDIR)/..
 #---------------------------------------------------------------------------------
 # any extra libraries we wish to link with the project
 #---------------------------------------------------------------------------------
-LIBS	:=	-ljansson -lsodium -lz -lbba -logc -lm
+LIBS	:=	-ljansson -lsodium -lxxhash -lz -lbba -logc -lm
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
@@ -128,6 +128,15 @@ test: dol
 	@$(BUILD)/test-storage
 	@cc -std=gnu11 -Wall -Wextra -Werror -Itests/mock -idirafter $(LIBOGC_INC) tests/gecko.c source/etc/dol.c -o $(BUILD)/test-gecko
 	@$(BUILD)/test-gecko
+	@cc -std=gnu11 -Wall -Wextra -Werror -idirafter $(LIBOGC_INC) \
+        -idirafter $(DEVKITPRO)/portlibs/ppc/include -DXXH_INLINE_ALL -DXXH_VECTOR=XXH_SCALAR tests/system.c \
+        source/etc/system_data.c source/etc/dol.c -l:libz.so.1 -o $(BUILD)/test-system
+	@$(BUILD)/test-system
+	@cd $(BUILD) && cc -std=gnu11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+        -Wl,--gc-sections -idirafter $(LIBOGC_INC) -idirafter $(DEVKITPRO)/portlibs/ppc/include \
+        -DXXH_INLINE_ALL -DXXH_VECTOR=XXH_SCALAR ../tests/system_ui.c ../source/etc/system_data.c ../source/art.S \
+        -l:libz.so.1 -o test-system-ui
+	@$(BUILD)/test-system-ui
 	@cd $(BUILD) && cc -std=gnu11 -Wall -Wextra -Werror $(TEST_FLAGS) -I../tests/mock \
         -idirafter $(DEVKITPRO)/portlibs/ppc/include ../tests/ui.c ../source/art.S -l:libz.so.1 -o test-ui
 	@$(BUILD)/test-ui

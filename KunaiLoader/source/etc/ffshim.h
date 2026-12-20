@@ -41,3 +41,8 @@ void *load_selected(DISC_INTERFACE *device, const char *path);
 bool default_path(DISC_INTERFACE *device, BootPath path);
 const char *boot_preview(BootPath app);
 bool valid_dol_path(const char *path);
+
+bool list_files(DISC_INTERFACE *device, const char *dir, unsigned page, DolPage *out, size_t bin_size);
+bool read_exact(DISC_INTERFACE *device, const char *path, void *out, size_t size);
+const char *save_verified(DISC_INTERFACE *reader, DISC_INTERFACE *writer, const char *path,
+                          const void *data, size_t size);

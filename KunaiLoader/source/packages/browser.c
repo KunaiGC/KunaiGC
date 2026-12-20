@@ -1,5 +1,6 @@
 #include "../ui.h"
 #include "catalog.h"
+#include "storage_menu.h"
 #include "../etc/internal.h"
 #include "../etc/update.h"
 #include "../kunaigc/kunaigc.h"
@@ -15,7 +16,7 @@
 #include "../../.catalog/catalog.h"
 #endif
 
-static void message(const char *text)
+void message(const char *text)
 {
     ui_message("KunaiLoader", text);
     ui_controls("", "Back", NAV_NONE);
@@ -79,11 +80,6 @@ static size_t fetch_index(Package *packages)
 
 #endif
 
-typedef struct {
-    const char *name;
-    DISC_INTERFACE *read, *write;
-} Storage;
-
 static const Storage internal = {.name = "Internal Flash"};
 
 // Use the SD-only interfaces for SD, even when an MMCE device is present.
@@ -135,7 +131,7 @@ const char *boot_preview(BootPath app)
     return boot_device;
 }
 
-static bool confirm(const char *title, const char *detail)
+bool confirm(const char *title, const char *detail)
 {
     ui_message(title, detail);
     ui_controls("START   Confirm", "Cancel", NAV_CONFIRM);
@@ -165,7 +161,7 @@ void refresh_flash(void)
 
 typedef enum { PICK_ASSIGN, PICK_LAUNCH, PICK_DELETE } PickAction;
 
-static bool pick_dol(const Storage *device, BootPath path, PickAction action)
+static bool pick_file(const Storage *device, BootPath path, PickAction action, size_t bin_size)
 {
     static DolPage entries;
     strcpy(path, "/");
@@ -173,8 +169,9 @@ static bool pick_dol(const Storage *device, BootPath path, PickAction action)
     bool refresh = true;
     for (;;) {
         if (refresh) {
-            bool ok = device == &internal ? internal_list(path, page, &entries)
-                                          : list_dols(device->read, path, page, &entries);
+            bool ok = device == &internal
+                          ? internal_list(path, page, &entries)
+                          : list_files(device->read, path, page, &entries, bin_size);
             if (!ok) {
                 message("Cannot read directory.");
                 return false;
@@ -188,9 +185,10 @@ static bool pick_dol(const Storage *device, BootPath path, PickAction action)
         for (unsigned i = 0; i < entries.count; i++)
             ui_item(i, i == pos, entries.directory[i] ? FOLDER : PLAY, entries.names[i], "");
         ui_hint(0, path);
-        ui_hint(1, entries.count ? entries.names[pos] : "No DOLs or folders here.");
+        ui_hint(1, entries.count ? entries.names[pos] : "No matching files or folders.");
         ui_controls(!entries.count           ? ""
                     : entries.directory[pos] ? "Open"
+                    : bin_size               ? "Choose"
                     : action == PICK_DELETE  ? "Delete"
                     : action == PICK_LAUNCH  ? "Launch"
                                              : "Assign",
@@ -215,7 +213,7 @@ static bool pick_dol(const Storage *device, BootPath path, PickAction action)
             if (keys & PAD_BUTTON_DOWN)
                 pos = (pos + 1) % entries.count;
             if (keys & PAD_BUTTON_A) {
-                // list_dols only returns names that fit the current path.
+                // list_files only returns names that fit the current path.
                 if (path[1])
                     strcat(path, "/");
                 strcat(path, entries.names[pos]);
@@ -225,6 +223,35 @@ static bool pick_dol(const Storage *device, BootPath path, PickAction action)
                 refresh = true;
             }
         }
+    }
+}
+
+static bool pick_dol(const Storage *device, BootPath path, PickAction action)
+{
+    return pick_file(device, path, action, 0);
+}
+
+bool select_backup(const Storage *device, BootPath path, size_t size)
+{
+    return pick_file(device, path, PICK_LAUNCH, size);
+}
+
+const Storage *select_card(const char *title, bool writing)
+{
+    unsigned pos = 0;
+    for (;;) {
+        ui_page(title, "Choose a device");
+        for (unsigned i = 0; i < DEVICES; ++i)
+            ui_item(i, i == pos, CARD, devices[i].name, "");
+        ui_hint(0, writing ? "MMCE writes temporarily need exclusive access."
+                           : "Choose the card containing your .bin file.");
+        ui_controls("Choose", "Back", NAV_MOVE);
+        u16 keys = ui_wait();
+        if (keys & PAD_BUTTON_B)
+            return NULL;
+        pos = ui_move(pos, DEVICES, keys);
+        if (keys & PAD_BUTTON_A)
+            return devices + pos;
     }
 }
 

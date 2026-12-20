@@ -34,7 +34,7 @@ void ui_home(unsigned cursor, const char *app, const char *device);
 void ui_page(const char *title, const char *detail);
 void ui_item(unsigned row, bool selected, Icon icon, const char *name, const char *detail);
 void ui_hint(unsigned line, const char *text);
-typedef enum { NAV_NONE, NAV_MOVE, NAV_PAGE, NAV_FILE, NAV_MENU, NAV_CONFIRM } Navigation;
+typedef enum { NAV_NONE, NAV_MOVE, NAV_PAGE, NAV_FILE, NAV_MENU, NAV_EDIT, NAV_CONFIRM } Navigation;
 void ui_controls(const char *accept, const char *back, Navigation nav);
 void ui_options(const char *x, const char *y, const char *note);
 void ui_message(const char *title, const char *message);

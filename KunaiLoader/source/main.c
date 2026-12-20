@@ -1,3 +1,4 @@
+#include "system_tools.h"
 #include "ui.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,7 +27,7 @@ static const u16 buttons_for_key[KEY_COUNT] = {
     [KEY_UP] = PAD_BUTTON_UP,
 };
 
-static void hardware_menu(void)
+void hardware_menu(void)
 {
     static const char *names[] = {"Deactivate KunaiGC", "Reactivate KunaiGC", "Enable passthrough",
                                   "Disable passthrough"};
@@ -109,7 +110,7 @@ static void *draw_menu(void)
             flash_manager();
             break;
         case 4:
-            hardware_menu();
+            payload = system_tools();
             break;
         }
         if (payload)

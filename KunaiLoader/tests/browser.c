@@ -71,8 +71,9 @@ const char *internal_set_key(unsigned key, const char *path)
     assigned = path != NULL;
     return NULL;
 }
-bool list_dols(DISC_INTERFACE *d, const char *dir, unsigned page, DolPage *out)
+bool list_files(DISC_INTERFACE *d, const char *dir, unsigned page, DolPage *out, size_t bin_size)
 {
+    assert(!bin_size);
     assert(d == devices[4].read);
     return internal_list(dir, page, out);
 }

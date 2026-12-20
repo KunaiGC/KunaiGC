@@ -1,0 +1,24 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+
+enum { SRAM_BYTES = 64, IPL_BYTES = 2 * 1024 * 1024 };
+typedef struct {
+    uint8_t bytes[SRAM_BYTES];
+} Sram;
+typedef enum { NTSC_TV, PAL_TV, MPAL_TV } TvFamily;
+typedef struct {
+    const char *name;
+    TvFamily tv;
+    uint32_t rom_crc, bs2_size;
+    uint64_t bs2_hash;
+} IplRevision;
+
+bool sram_valid(const Sram *s);
+void sram_checksum(Sram *s);
+bool sram_edit(Sram *s, unsigned field, int delta);
+bool sram_backup_valid(const char *path, const Sram *s);
+const IplRevision *rom_revision(uint32_t crc);
+const IplRevision *ipl_revision(const uint8_t *image, size_t size);
+bool wrap_bs2(uint8_t *image, size_t size, const IplRevision *rev);

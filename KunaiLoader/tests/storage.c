@@ -334,6 +334,16 @@ int main(void)
                          .shutdown = shutdown,
                          .writeSectors = write_sd,
                          .features = FEATURE_MEDIUM_CANWRITE | FEATURE_MEDIUM_CANREAD};
+    const char *backup = "/KUNAIGC/Backups/sram-DEADBEEF.bin";
+    u8 saved[64];
+    DolPage backups;
+    assert(!save_verified(&sd, &sd, backup, buf, sizeof(saved)));
+    assert(!save_verified(&sd, &sd, backup, buf, sizeof(saved)));
+    assert(save_verified(&sd, &sd, backup, buf + 512, sizeof(saved)));
+    assert(read_exact(&sd, backup, saved, sizeof(saved)) && !memcmp(saved, buf, sizeof(saved)));
+    assert(!read_exact(&sd, backup, saved, sizeof(saved)-1));
+    assert(list_files(&sd, "/KUNAIGC/Backups", 0, &backups, 64) && backups.count == 1);
+    assert(list_files(&sd, "/KUNAIGC/Backups", 0, &backups, 2097152) && !backups.count);
     assert(!save_fat(&sd, "/a.dol", buf, sizeof(buf)));
     assert(save_fat(&sd, "/a.dol", disk[0], 512));
     payload = load_fat(&sd, "/a.dol");

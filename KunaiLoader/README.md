@@ -41,8 +41,47 @@ menu alone does not start DHCP.
 - **Download packages** opens Dolphin Depot or a configured signed catalog.
 - **Boot hotkeys** edits assignments on the selected device.
 - **Flash Manager** lets you delete internal DOLs and open FlashUpdater.
-- **Hardware** groups KunaiGC activation and passthrough controls. Leaving
-  this submenu releases passthrough.
+- **System Tools** opens the IPL and SRAM managers, system information
+  and Kunai Hardware. Leaving Kunai Hardware releases passthrough.
+
+### System Tools
+
+**IPL Manager** reads the original 2 MiB ROM twice in blocks and compares
+the reads. Inspect shows CRC32, SHA-256 and the revision when recognized.
+Backup saves the original ROM bytes without decryption. Press B to cancel
+during the read. The loader never writes to the original IPL ROM.
+
+**Boot plain IPL from card** is experimental. Select a plain 2 MiB `.bin`
+image from SD or MMCE. The loader recognizes retail BS2 revisions by
+length and XXH3, selects the corresponding video standard and uses its
+low-memory DOL relocator to start BS2 from RAM after START confirmation.
+Supported revisions are NTSC 1.0, 1.1 and both 1.2 variants, PAL 1.0 and
+1.2, and MPAL 1.1. A raw encrypted backup cannot be used directly.
+The loader does not change the NTSC-U/J hardware region or patch disc
+checks. A different TV standard can cause a blank display. Back up SRAM
+first because the running IPL can change settings.
+
+**SRAM Manager** saves 64-byte backups. In the editor, use Up/Down to
+select language, sound, progressive scan, PAL60 or horizontal position.
+Left/Right changes the value, B discards it and X opens the backup and
+save flow. The editor preserves device IDs. Restore accepts a 64-byte
+`.bin` and replaces all bytes, including memory card and wireless IDs.
+Keep the original filename for full CRC verification. Other names receive
+only the settings checksum and range checks. Use trusted backups.
+
+Before either write, START confirms the operation. KunaiLoader saves and
+verifies the old SRAM on the selected card, checks that the console SRAM
+has not changed and reads back the new values from hardware. A failed
+verification after writing requires checking SRAM before continuing.
+Backups are stored as `/KUNAIGC/Backups/sram-XXXXXXXX.bin` or
+`ipl-XXXXXXXX.bin`, where the eight digits encode the CRC32. Identical
+backups are reused. Conflicting files are kept. MMCE writes temporarily
+request exclusive access.
+
+**System Information** shows the console type code, current video mode,
+flash JEDEC ID, RTC, SRAM clock bias, settings status and EXI device IDs.
+The ROM revision identifiers come from [Dolphin](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/Core/Boot/Boot.cpp)
+and the BS2 identifiers from [Swiss](https://github.com/emukidid/swiss-gc/blob/master/cube/swiss/source/nkit.c).
 
 ### Kunai Flash Manager
 
@@ -231,7 +270,7 @@ The Lato glyphs are distributed under the [SIL Open Font License](assets/Lato-LI
 
 ## Build and test
 
-With Python 3, devkitPPC, MMCE-capable libogc2 and the Jansson, zlib and libsodium
+With Python 3, devkitPPC, MMCE-capable libogc2 and the Jansson, zlib, xxHash and libsodium
 PPC portlibs installed, run `make` in this directory. The default output is `build/KunaiLoader.dol`. Legacy packaging
 targets are separate and require additional tools or ROM inputs.
 

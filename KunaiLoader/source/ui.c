@@ -277,12 +277,13 @@ void ui_controls(const char *accept, const char *cancel, Navigation nav)
         x = prompt(x, 432, nav == NAV_CONFIRM ? BTN_START : BTN_A, accept);
     if (*cancel)
         prompt(x, 432, BTN_B, cancel);
-    if (nav == NAV_MOVE || nav == NAV_FILE || nav == NAV_PAGE) {
+    if (nav == NAV_MOVE || nav == NAV_FILE || nav == NAV_PAGE || nav == NAV_EDIT) {
         const char *action = nav == NAV_FILE ? "File" : "Move";
         int right = 600;
-        if (nav == NAV_PAGE) {
-            int page = right - 37 - width(SMALL, "Page");
-            prompt(page, 432, DP_HORIZONTAL, "Page");
+        if (nav == NAV_PAGE || nav == NAV_EDIT) {
+            const char *horizontal = nav == NAV_EDIT ? "Change" : "Page";
+            int page = right - 37 - width(SMALL, horizontal);
+            prompt(page, 432, DP_HORIZONTAL, horizontal);
             right = page - 18;
         }
         prompt(right - 37 - width(SMALL, action), 432, DP_VERTICAL, action);
@@ -294,7 +295,7 @@ void ui_controls(const char *accept, const char *cancel, Navigation nav)
 void ui_home(unsigned cursor, const char *app, const char *device)
 {
     static const char *names[] = {"Launch", "Download packages", "Boot hotkeys", "Flash Manager",
-                                  "Hardware"};
+                                  "System Tools"};
     begin();
     for (int i = 0; i < SIDE; i++)
         memcpy(frame + (101 + i) * STRIDE + 362 * 2, art.console + i * SIDE * 2, SIDE * 2);
