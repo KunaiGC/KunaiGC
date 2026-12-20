@@ -3,7 +3,7 @@
 #include "../source/ui.c"
 
 #define FRAME_BYTES (640 * 576 * 2)
-_Alignas(32) u8 __xfb[FRAME_BYTES], __xfb_back[FRAME_BYTES], console_font_8x16[4096];
+_Alignas(32) u8 __xfb[FRAME_BYTES], __xfb_back[FRAME_BYTES];
 static void *front, *pending;
 static int swaps;
 void VIDEO_SetNextFramebuffer(void *fb)
@@ -25,46 +25,66 @@ u32 PAD_ScanPads(void) { return 0; }
 u32 PAD_ButtonsDown(int port) { return port == 3 ? 8 : 0; }
 u32 PAD_ButtonsHeld(int port) { return port == 2 ? 4 : 0; }
 
+static void dump(const char *file)
+{
+    FILE *f = fopen(file, "wb");
+    assert(f && fwrite(front, 1, 480 * STRIDE, f) == 480 * STRIDE);
+    fclose(f);
+}
+
 int main(int argc, char **argv)
 {
-    memset(console_font_8x16, 0xff, sizeof(console_font_8x16));
-    if (argc == 2) {
-        FILE *font = fopen(argv[1], "rb");
-        assert(font && fread(console_font_8x16, 1, 4096, font) == 4096);
-        fclose(font);
-    }
+    bool capture = argc == 2 && !strcmp(argv[1], "--capture");
+    assert(ui_move(0, 69, PAD_BUTTON_UP) == 68);
+    assert(ui_move(68, 69, PAD_BUTTON_DOWN) == 0);
+    assert(ui_move(65, 69, PAD_BUTTON_RIGHT) == 68);
+    assert(ui_move(8, 9, PAD_BUTTON_LEFT) == 3);
     for (unsigned h = 480; h <= 576; h += 96) {
-        front = __xfb;
-        swaps = 0;
         GXRModeObj mode = {640, h};
+        swaps = 0;
+        front = __xfb;
         memset(__xfb_back, 0, FRAME_BYTES);
         ui_init(&mode);
-        ui_home(0, "1.0", 0xef4015, "");
-        assert(ui_wait() == 8 && ui_held() == 4);
+        ui_status("MMCE A", true);
+        ui_home(0, "Swiss", "MMCE A");
+        assert(ready && ui_wait() == 8 && ui_held() == 4);
         assert(front == __xfb_back && swaps == 1);
         ui_present();
         assert(swaps == 1);
-        const u32 *pixels = front;
-        unsigned top = (h - ROWS * 16) / 2;
-        assert(pixels[(top + 64) * 320 + 20] == 0xb097b052);
-        assert(pixels[(top + 64) * 320 + 19] == pixels[0]);
-        for (unsigned i = h * 640 * 2; i < FRAME_BYTES; ++i)
-            assert(__xfb_back[i] == 0);
-        if (argc == 2 && h == 480) {
-            for (unsigned i = 0; i < h * 320; ++i) {
-                u32 word = pixels[i];
-                for (int shift = 24; shift >= 0; shift -= 8)
-                    putchar((word >> shift) & 255);
-            }
-        }
-        for (unsigned i = 0; i < 80; ++i)
-            ui_printf("%0191u\n", i);
-        assert(!memcmp(lines[0], "  KunaiGC", 9));
+        unsigned y = 166 * h / 480;
+        assert(__xfb_back[y * STRIDE + 2 * 48] == mint.y);
+        assert(__xfb_back[y * STRIDE + 2 * 38] != mint.y);
+        for (unsigned i = h * STRIDE; i < FRAME_BYTES; i++)
+            assert(!__xfb_back[i]);
+        if (capture && h == 480)
+            dump("build/gui-home.yuv");
+        ui_page("Dolphin Depot", "21 / 69");
+        const char *names[] = {"Cubiboot New UI", "Dolphin Depot", "Dolphin Hifi", "Enhanced mGBA",
+                               "Eye Dropped"};
+        const char *sizes[] = {"523 KiB", "785 KiB", "619 KiB", "2174 KiB", "1678 KiB"};
+        for (unsigned i = 0; i < 5; i++)
+            ui_item(i, i == 0, DOWNLOAD, names[i], sizes[i]);
+        ui_hint(0, names[0]);
+        ui_hint(1, "Release v1.13.0");
+        ui_controls("Download", "Back", "Left / Right   Page");
         ui_present();
         assert(front == __xfb && swaps == 2);
+        if (capture && h == 480)
+            dump("build/gui-depot.yuv");
         ui_progress("Downloading", 100, "B  Cancel");
         assert(front == __xfb_back && swaps == 3);
+        char path[192];
+        memset(path, 'W', sizeof(path) - 1);
+        path[191] = 0;
+        ui_page(path, path);
+        for (unsigned i = 0; i < 9; i++)
+            ui_item(i, true, CARD, path, path);
+        ui_hint(0, path);
+        ui_controls("Install", "Back", "Left / Right   Page");
+        ui_present();
+        ui_message("Install package?", path);
+        ui_controls("Confirm", "Cancel", "");
+        ui_present();
     }
-    if (argc == 1)
-        puts("480/576-line rendering, buffer swaps and controller tests passed");
+    puts("480/576-line rendering, buffer swaps, pagination and controller tests passed");
 }

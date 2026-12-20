@@ -1,107 +1,291 @@
 #include "ui.h"
 #include <stdio.h>
-#include <stdarg.h>
 #include <string.h>
+#include <zlib.h>
 
-extern u8 console_font_8x16[], __xfb[], __xfb_back[];
+extern u8 __xfb[], __xfb_back[];
+extern const u8 gui_data[], gui_end[];
 static GXRModeObj *video;
 static u8 *back;
-enum { COLS = 70, ROWS = 25 };
-static char lines[ROWS][COLS];
-static unsigned row, col;
-static bool dirty;
+static bool dirty, ready, connected;
+static char storage[24];
+
+// tools/gui.cjs packs static imagery as Y0/Cb/Y1/Cr and glyphs as alpha masks.
+// Compose in cached memory. Each display update is one sequential XFB copy.
+enum { WIDTH = 640, HEIGHT = 480, STRIDE = WIDTH * 2, SIDE = 204, MASK = 24 * 28 };
+typedef struct {
+    u8 advance, alpha[MASK];
+} Glyph;
+static struct {
+    u8 background[HEIGHT * STRIDE], console[SIDE * SIDE * 2];
+    Glyph font[3][95];
+    u8 icons[NO_ICON][MASK];
+} art;
+static u8 frame[HEIGHT * STRIDE] __attribute__((aligned(32)));
+typedef enum { SMALL, BODY, TITLE } Font;
+typedef struct {
+    u8 y, cb, cr;
+} Color;
+static const Color white = {228, 132, 128}, lilac = {170, 161, 130}, muted = {184, 143, 128},
+                   mint = {189, 132, 79}, dark = {36, 141, 123}, shadow = {111, 138, 94},
+                   pink = {170, 116, 174};
 
 void ui_init(GXRModeObj *mode)
 {
     video = mode;
     back = __xfb_back;
-    ui_clear();
 }
 
-void ui_clear(void)
+void ui_status(const char *device, bool online)
 {
-    memset(lines, ' ', sizeof(lines));
-    row = col = 0;
-    dirty = true;
+    snprintf(storage, sizeof(storage), "%s", device);
+    connected = online;
 }
 
-static void newline(void)
+static void box(int x, int y, int w, int h, int radius, Color color)
 {
-    col = 0;
-    if (++row == ROWS) {
-        // Keep the title and scroll the body within the TV-safe rectangle.
-        memmove(lines[1], lines[2], (ROWS - 2) * COLS);
-        memset(lines[--row], ' ', COLS);
+    for (int j = 0; j < h; j++) {
+        int d = j < h / 2 ? j : h - 1 - j, inset = 0;
+        if (d < radius) {
+            while ((radius - inset) * (radius - inset) + (radius - d - 1) * (radius - d - 1) >
+                   radius * radius)
+                inset++;
+        }
+        // Preserve single-pixel edges even though each pair shares chroma.
+        if (inset & 1) {
+            u8 *line = frame + (y + j) * STRIDE;
+            line[(x + inset) * 2] = line[(x + w - inset - 1) * 2] = color.y;
+            inset++;
+        }
+        u8 *p = frame + (y + j) * STRIDE + 2 * (x + inset);
+        for (int i = inset; i + 1 < w - inset; i += 2, p += 4) {
+            p[0] = p[2] = color.y;
+            p[1] = color.cb;
+            p[3] = color.cr;
+        }
     }
 }
 
-void ui_printf(const char *format, ...)
+static u8 mix(u8 a, u8 b, int coverage)
 {
-    char text[512];
-    va_list args;
-    va_start(args, format);
-    vsnprintf(text, sizeof(text), format, args);
-    va_end(args);
-    for (const unsigned char *p = (unsigned char *)text; *p; ++p) {
-        if (*p == '\n') {
-            newline();
+    return (a * (255 - coverage) + b * coverage + 127) / 255;
+}
+
+static void stamp(int x, int cy, const u8 *alpha, Color c)
+{
+    for (int j = 0; j < 28; j++) {
+        int y = cy - 14 + j;
+        if (y < 0 || y >= HEIGHT)
             continue;
-        }
-        if (col == COLS)
-            newline();
-        lines[row][col++] = *p >= 32 && *p < 127 ? *p : '?';
-    }
-    dirty = true;
-}
-
-// One XFB word contains two luma samples with shared Cb and Cr.
-static void band(u32 *base, unsigned stride, unsigned width, unsigned height, u32 color)
-{
-    for (unsigned y = 0; y < height; ++y)
-        for (unsigned x = 0; x < width; ++x)
-            base[y * stride + x] = color;
-}
-
-static void render(u32 *frame, unsigned width, unsigned height)
-{
-    unsigned stride = width / 2;
-    unsigned top = (height - ROWS * 16) / 2;
-    unsigned left = (width - COLS * 8) / 4;
-    const u32 dark = 0x1b8a1b7b, teal = 0xb097b052;
-    band(frame, stride, stride, height, dark);
-    for (unsigned i = 0; i < ROWS; ++i) {
-        u32 *line = frame + (top + i * 16) * stride + left;
-        bool selected = lines[i][2] == '>' && lines[i][0] == ' ' && lines[i][1] == ' ';
-        u32 bg = selected ? teal : dark;
-        if (selected)
-            band(line, stride, COLS * 4, 16, bg);
-        if (!i && lines[1][2] == ' ')
-            band(line + 18 * stride, stride, COLS * 4, 2, teal);
-        u32 ink = selected ? 0x18 : i ? 0xd8 : 0xeb;
-        for (unsigned x = 0; x < COLS; ++x) {
-            unsigned ch = lines[i][x];
-            if (ch == ' ')
+        for (int i = 0; i < 24; i++) {
+            int a = alpha[j * 24 + i], px = x + i;
+            if (!a || px < 0 || px >= WIDTH)
                 continue;
-            for (unsigned y = 0; y < 16; ++y) {
-                unsigned bits = console_font_8x16[ch * 16 + y];
-                for (unsigned pair = 0; pair < 4; ++pair, bits <<= 2) {
-                    u32 word = bg;
-                    if (bits & 0x80)
-                        word = (word & 0x00ffffff) | (ink << 24);
-                    if (bits & 0x40)
-                        word = (word & 0xffff00ff) | (ink << 8);
-                    line[y * stride + x * 4 + pair] = word;
-                }
-            }
+            u8 *p = frame + y * STRIDE + (px & ~1) * 2;
+            int k = (px & 1) * 2;
+            p[k] = mix(p[k], c.y, a);
+            p[1] = mix(p[1], c.cb, a / 2);
+            p[3] = mix(p[3], c.cr, a / 2);
         }
     }
+}
+
+static const Glyph *glyph(Font f, unsigned char c)
+{
+    return &art.font[f][(c >= 32 && c < 127 ? c : '?') - 32];
+}
+
+static int width(Font f, const char *s)
+{
+    int w = 0;
+    for (; *s; s++)
+        w += glyph(f, *s)->advance;
+    return w;
+}
+
+static void text(int x, int y, int limit, Font f, Color color, const char *s)
+{
+    bool clip = width(f, s) > limit;
+    if (clip)
+        limit -= width(f, "...");
+    for (; *s; s++) {
+        const Glyph *g = glyph(f, *s);
+        if (limit < g->advance)
+            break;
+        stamp(x, y, g->alpha, color);
+        x += g->advance;
+        limit -= g->advance;
+    }
+    if (clip)
+        for (int i = 0; i < 3; i++) {
+            const Glyph *dot = glyph(f, '.');
+            stamp(x, y, dot->alpha, color);
+            x += dot->advance;
+        }
+}
+
+static void center(int x, int y, int max, Font f, Color color, const char *s)
+{
+    int n = width(f, s);
+    text(x - (n > max ? max : n) / 2, y, max, f, color, s);
+}
+
+static void begin(void)
+{
+    if (!ready) {
+        uLongf len = sizeof(art);
+        if (uncompress((u8 *)&art, &len, gui_data, (uintptr_t)gui_end - (uintptr_t)gui_data) !=
+                Z_OK ||
+            len != sizeof(art))
+            return;
+        ready = true;
+    }
+    memcpy(frame, art.background, sizeof(frame));
+    dirty = true;
+    if (storage[0]) {
+        box(380, 44, 8, 8, 4, mint);
+        text(394, 48, 98, SMALL, white, storage);
+    }
+    stamp(498, 48, art.icons[NETWORK], connected ? mint : muted);
+    text(528, 48, 72, SMALL, connected ? white : muted, connected ? "Online" : "Offline");
+}
+
+static void item(int x, int y, int w, int h, bool selected, Icon icon, const char *name,
+                 const char *detail)
+{
+    Color fg = selected ? dark : white;
+    if (selected) {
+        box(x, y + 3, w, h, 7, shadow);
+        box(x, y, w, h, 7, mint);
+    }
+    int left = x + 14, right = x + w - 14, cy = y + h / 2;
+    if (icon != NO_ICON) {
+        stamp(left, cy, art.icons[icon], selected ? dark : lilac);
+        left += 34;
+    }
+    if (detail && *detail) {
+        int n = width(SMALL, detail);
+        if (n > 334)
+            n = 334;
+        text(right - n, cy, n, SMALL, selected ? dark : muted, detail);
+        right -= n + 14;
+    } else if (selected) {
+        stamp(right - 20, cy, art.icons[NEXT], dark);
+        right -= 26;
+    }
+    text(left, cy, right - left, BODY, fg, name);
+}
+
+void ui_item(unsigned row, bool selected, Icon icon, const char *name, const char *detail)
+{
+    if (row < UI_PAGE)
+        item(40, 143 + row * 43, 560, 37, selected, icon, name, detail);
+}
+
+void ui_page(const char *title, const char *detail)
+{
+    begin();
+    int n = width(SMALL, detail);
+    if (n > 222)
+        n = 222;
+    text(40, 113, 548 - n, TITLE, white, title);
+    text(600 - n, 113, n, SMALL, lilac, detail);
+}
+
+void ui_hint(unsigned line, const char *s)
+{
+    if (line < 2)
+        text(40, 368 + line * 21, 560, SMALL, muted, s);
+}
+
+static int button(int x, const char *key, const char *action, Color color)
+{
+    int w = strlen(key) == 1 ? 24 : 58;
+    box(x, 419, w, 24, 12, color);
+    center(x + w / 2, 431, w, SMALL, dark, key);
+    text(x + w + 7, 431, 164, SMALL, white, action);
+    return (x + w + 30 + width(SMALL, action) + 1) & ~1;
+}
+
+void ui_controls(const char *accept, const char *cancel, const char *extra)
+{
+    int x = 40;
+    if (*accept) {
+        bool confirm = !strcmp(accept, "Confirm");
+        x = button(x, confirm ? "START" : "A", accept, mint);
+    }
+    if (*cancel)
+        x = button(x, "B", cancel, pink);
+    if (*extra) {
+        int n = width(SMALL, extra);
+        text(600 - n > x ? 600 - n : x, 431, 600 - x, SMALL, muted, extra);
+    }
+}
+
+void ui_home(unsigned cursor, const char *app, const char *device)
+{
+    static const char *names[] = {"Launch", "Download packages", "Boot hotkeys", "Hardware"};
+    begin();
+    for (int i = 0; i < SIDE; i++)
+        memcpy(frame + (101 + i) * STRIDE + 362 * 2, art.console + i * SIDE * 2, SIDE * 2);
+    text(40, 131, 260, SMALL, lilac, "M A I N   M E N U");
+    for (unsigned i = 0; i < HOME_ITEMS; i++)
+        item(40, 154 + i * 59, 262, 50, cursor == i, i, names[i], "");
+    center(464, 329, 246, SMALL, lilac, "D E F A U L T   B O O T");
+    center(464, 354, 246, TITLE, white, app);
+    center(464, 380, 246, SMALL, muted, device);
+    ui_controls("Open", "Boot", "Up / Down   Move");
+}
+
+void ui_message(const char *title, const char *message)
+{
+    ui_page(title, "");
+    // Long absolute paths must remain fully readable on confirmation screens.
+    for (int y = 151; *message && y <= 390; y += 22) {
+        char line[128];
+        unsigned n = 0;
+        int w = 0;
+        while (*message && *message != '\n' && n < sizeof(line) - 1) {
+            w += glyph(BODY, *message)->advance;
+            if (w > 550)
+                break;
+            line[n++] = *message++;
+        }
+        if (*message == '\n')
+            message++;
+        line[n] = 0;
+        text(42, y, 556, BODY, white, line);
+    }
+}
+
+void ui_busy(const char *title, const char *message)
+{
+    ui_message(title, message);
+    ui_present();
+}
+
+void ui_progress(const char *label, unsigned percent, const char *hint)
+{
+    char value[12];
+    if (percent > 100)
+        percent = 100;
+    snprintf(value, sizeof(value), "%u%%", percent);
+    ui_page(label, value);
+    box(40, 219, 560, 16, 6, shadow);
+    int w = (percent * 560 / 100) & ~1;
+    if (w)
+        box(40, 219, w, 16, w < 12 ? 0 : 6, mint);
+    text(40, 267, 560, BODY, white, hint);
+    ui_present();
 }
 
 void ui_present(void)
 {
     if (!dirty)
         return;
-    render((u32 *)back, video->fbWidth, video->xfbHeight);
+    // Scale vertically for PAL without touching the preferred VI timing.
+    for (unsigned y = 0; y < video->xfbHeight; y++)
+        memcpy(back + y * STRIDE, frame + (y * HEIGHT / video->xfbHeight) * STRIDE, STRIDE);
     VIDEO_SetNextFramebuffer(back);
     VIDEO_Flush();
     do {
@@ -115,7 +299,7 @@ u16 ui_held(void)
 {
     PAD_ScanPads();
     u16 keys = 0;
-    for (int i = 0; i < PAD_CHANMAX; ++i)
+    for (int i = 0; i < PAD_CHANMAX; i++)
         keys |= PAD_ButtonsHeld(i);
     return keys;
 }
@@ -127,41 +311,25 @@ u16 ui_wait(void)
     do {
         VIDEO_WaitVSync();
         PAD_ScanPads();
-        for (int i = 0; i < PAD_CHANMAX; ++i)
+        for (int i = 0; i < PAD_CHANMAX; i++)
             keys |= PAD_ButtonsDown(i);
     } while (!keys);
     return keys;
 }
 
-void ui_progress(const char *label, unsigned percent, const char *hint)
+unsigned ui_move(unsigned pos, unsigned count, u16 keys)
 {
-    char bar[41];
-    memset(bar, '-', 40);
-    memset(bar, '=', percent > 100 ? 40 : percent * 40 / 100);
-    bar[40] = 0;
-    ui_clear();
-    ui_printf("  %s\n\n\n  [%s]  %3u%%\n\n  %s", label, bar, percent, hint);
-    ui_present();
-}
-
-void ui_home(unsigned cursor, const char *version, u32 id, const char *status)
-{
-    static const char *items[HOME_ITEMS] = {"Download packages",  "Boot hotkeys",
-                                            "Deactivate KunaiGC", "Reactivate KunaiGC",
-                                            "Enable passthrough", "Disable passthrough"};
-    static const char *help[HOME_ITEMS] = {
-        "Browse homebrew, install it to a card or launch from RAM.",
-        "Choose the app that starts when you hold a button at boot.",
-        "Disable KunaiGC on the EXI bus.",
-        "Enable KunaiGC on the EXI bus.",
-        "Reserve EXI channel 0 for direct flash access.",
-        "Release EXI channel 0 for other devices."};
-    ui_clear();
-    ui_printf("  KunaiGC  v%-33s       Flash  %06X\n\n", version, id);
-    for (unsigned i = 0; i < HOME_ITEMS; ++i) {
-        if (i == 0 || i == 2)
-            ui_printf("  %s\n\n", i ? "HARDWARE" : "HOMEBREW");
-        ui_printf("  %c %s\n\n", i == cursor ? '>' : ' ', items[i]);
+    if (!count)
+        return 0;
+    if (keys & PAD_BUTTON_UP)
+        return (pos + count - 1) % count;
+    if (keys & PAD_BUTTON_DOWN)
+        return (pos + 1) % count;
+    if (count > UI_PAGE) {
+        if (keys & PAD_BUTTON_LEFT)
+            return pos >= UI_PAGE ? pos - UI_PAGE : 0;
+        if (keys & PAD_BUTTON_RIGHT)
+            return pos + UI_PAGE < count ? pos + UI_PAGE : count - 1;
     }
-    ui_printf("  %s\n  %s\n\n  Up/Down  Select       A  Open       B  Boot", help[cursor], status);
+    return pos;
 }

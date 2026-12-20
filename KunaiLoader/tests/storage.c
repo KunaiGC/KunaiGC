@@ -258,6 +258,15 @@ int main(void)
     free(payload);
     memset(buf, 0x7d, sizeof(buf));
     assert(!save_fat(&sd, "/bad.dol", buf, sizeof(buf)));
+    BootPath preview;
+    assert(default_path(&sd, preview) && !strcmp(preview, "/KUNAIGC/ipl.dol"));
+    assert(!load_selected(&sd, "/bad.dol"));
+    payload = load_selected(&sd, "/a.dol");
+    assert(payload && !memcmp(payload, disk[4], 1024));
+    free(payload);
+    assert(!set_key(&sd, KEY_DEFAULT, "/a.dol"));
+    assert(default_path(&sd, preview) && !strcmp(preview, "/a.dol"));
+    assert(!set_key(&sd, KEY_DEFAULT, NULL));
     assert(set_key(&sd, KEY_Y, "/bad.dol"));
     assert(!save_fat(&sd, "/KUNAIGC/a.key", "/bad.dol", 8));
     payload = load_boot(&sd, KEY_A);

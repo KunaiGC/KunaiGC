@@ -14,7 +14,6 @@
 
 #define STUB_ADDR 0x80001000
 #define STUB_STACK 0x80003000
-#define KUNAI_VERSION "1.0"
 
 // Override libogc2's weak arena pointers. A previous loader may have left
 // low-memory arena bounds that overlap our high-memory image or framebuffer.
@@ -73,60 +72,92 @@ static void *load_usb(int channel)
     return payload;
 }
 
-static void *draw_menu(void)
+static void hardware_menu(void)
 {
-    const unsigned count = HOME_ITEMS;
-    unsigned cursor = 0;
-    u32 id = kunai_get_jedecID();
+    static const char *names[] = {"Deactivate KunaiGC", "Reactivate KunaiGC", "Enable passthrough",
+                                  "Disable passthrough"};
+    unsigned pos = 0;
     bool passthrough = false;
-    const char *status = id ? "" : "Flash ID unavailable.";
+    char flash[32];
+    snprintf(flash, sizeof(flash), "Flash %06X", kunai_get_jedecID());
+    const char *status = "Passthrough reserves EXI channel 0 until you leave this screen.";
     for (;;) {
-        ui_home(cursor, KUNAI_VERSION, id, status);
+        ui_page("Hardware", flash);
+        for (unsigned i = 0; i < 4; i++)
+            ui_item(i, pos == i, CHIP, names[i], "");
+        ui_hint(0, status);
+        ui_controls("Apply", "Back", "Up / Down   Move");
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B) {
             if (passthrough)
                 kunai_disable_passthrough();
+            return;
+        }
+        pos = ui_move(pos, 4, keys);
+        if (!(keys & PAD_BUTTON_A))
+            continue;
+        if (passthrough) {
+            passthrough = false;
+            if (!kunai_disable_passthrough()) {
+                status = "Could not release passthrough.";
+                continue;
+            }
+        }
+        switch (pos) {
+        case 0:
+            status = kunai_disable() ? "KunaiGC deactivated." : "EXI command failed.";
+            break;
+        case 1:
+            status = kunai_reenable() ? "KunaiGC reactivated." : "EXI command failed.";
+            break;
+        case 2:
+            passthrough = kunai_enable_passthrough();
+            status = passthrough ? "Passthrough enabled." : "EXI command failed.";
+            break;
+        case 3:
+            status = "Passthrough disabled.";
+            break;
+        }
+    }
+}
+
+static void *draw_menu(void)
+{
+    unsigned cursor = 0;
+    BootPath app;
+    const char *device;
+    bool refresh = true;
+    for (;;) {
+        if (refresh) {
+            ui_busy("KunaiLoader", "Checking boot devices...");
+            device = boot_preview(app);
+            refresh = false;
+        }
+        ui_home(cursor, app, device);
+        u16 keys = ui_wait();
+        if (keys & PAD_BUTTON_B)
             return NULL;
+        cursor = ui_move(cursor, HOME_ITEMS, keys);
+        if (!(keys & PAD_BUTTON_A))
+            continue;
+        void *payload = NULL;
+        switch (cursor) {
+        case 0:
+            payload = launch_menu();
+            break;
+        case 1:
+            payload = package_browser();
+            break;
+        case 2:
+            hotkey_menu();
+            break;
+        case 3:
+            hardware_menu();
+            break;
         }
-        if (keys & PAD_BUTTON_DOWN)
-            cursor = (cursor + 1) % count;
-        if (keys & PAD_BUTTON_UP)
-            cursor = (cursor + count - 1) % count;
-        if (keys & PAD_BUTTON_A) {
-            // Passthrough holds EXI channel 0 until explicitly released.
-            status = "";
-            if (passthrough) {
-                passthrough = false;
-                if (!kunai_disable_passthrough()) {
-                    status = "Could not release passthrough.";
-                    continue;
-                }
-            }
-            switch (cursor) {
-            case 0: {
-                void *payload = package_browser();
-                if (payload)
-                    return payload;
-                break;
-            }
-            case 1:
-                hotkey_menu();
-                break;
-            case 2:
-                status = kunai_disable() ? "KunaiGC deactivated." : "EXI command failed.";
-                break;
-            case 3:
-                status = kunai_reenable() ? "KunaiGC reactivated." : "EXI command failed.";
-                break;
-            case 4:
-                passthrough = kunai_enable_passthrough();
-                status = passthrough ? "Passthrough enabled." : "EXI command failed.";
-                break;
-            case 5:
-                status = "Passthrough disabled.";
-                break;
-            }
-        }
+        if (payload)
+            return payload;
+        refresh = true;
     }
 }
 
@@ -230,17 +261,18 @@ int main(void)
             dol = draw_menu();
             kunai_disable();
             buttons = 0;
-            ui_clear();
-            ui_printf("  Starting homebrew...\n");
-            ui_present();
+            ui_busy("Starting homebrew", "Loading DOL...");
+            // Avoid carrying the menu's A/B press into the next application.
+            for (int i = 0; i < 30 && (ui_held() & (PAD_BUTTON_A | PAD_BUTTON_B)); ++i)
+                VIDEO_WaitVSync();
         }
         if (!dol)
             dol = find_payload(buttons);
         if (dol)
             break;
-        ui_clear();
-        ui_printf("  No bootable DOL found\n\n  Check the card and the selected boot path.\n"
-                  "  Default path  /KUNAIGC/ipl.dol\n\n  A  Retry     Z  Menu\n");
+        ui_message("No bootable DOL found",
+                   "Check your card or boot assignment.\nDefault path  /KUNAIGC/ipl.dol");
+        ui_controls("Retry", "", "Z   Menu");
         u16 keys;
         do {
             keys = ui_wait();

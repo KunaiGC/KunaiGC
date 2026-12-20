@@ -23,7 +23,7 @@ typedef struct {
     BootPath bindings[KEY_COUNT];
     bool legacy[KEY_COUNT];
 } KeyMap;
-#define PAGE_ROWS 10
+#define PAGE_ROWS 5
 typedef struct {
     BootPath names[PAGE_ROWS];
     bool directory[PAGE_ROWS], more;
@@ -36,3 +36,7 @@ bool list_dols(DISC_INTERFACE *device, const char *dir, unsigned page, DolPage *
 const char *set_key(DISC_INTERFACE *device, unsigned key, const char *path);
 const char *install_key(DISC_INTERFACE *device, const char *path, const Bundle *bundle,
                         unsigned key, bool dol_only);
+
+void *load_selected(DISC_INTERFACE *device, const char *path);
+bool default_path(DISC_INTERFACE *device, BootPath path);
+const char *boot_preview(BootPath app);

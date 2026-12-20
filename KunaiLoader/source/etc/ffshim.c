@@ -178,6 +178,40 @@ bool list_dols(DISC_INTERFACE *device, const char *dir, unsigned page, DolPage *
     return ok;
 }
 
+static bool bootable(const char *path)
+{
+    FILINFO info;
+    if (f_stat(path, &info) != FR_OK || (info.fattrib & AM_DIR) || info.fsize < 256 ||
+        info.fsize > BOOT_LIMIT)
+        return false;
+    FIL dol;
+    unsigned char header[256];
+    UINT n = 0;
+    if (f_open(&dol, path, FA_READ) != FR_OK)
+        return false;
+    FRESULT result = f_read(&dol, header, sizeof(header), &n);
+    if (f_close(&dol) != FR_OK || result != FR_OK || n != sizeof(header) ||
+        !valid_boot_header(header, info.fsize))
+        return false;
+    return true;
+}
+
+bool default_path(DISC_INTERFACE *device, BootPath path)
+{
+    FATFS fs;
+    drive = device;
+    bool found = false;
+    if (f_mount(&fs, "", 1) == FR_OK) {
+        found = binding(KEY_DEFAULT, path) && bootable(path);
+        if (!found) {
+            strcpy(path, boot_keys[KEY_DEFAULT].fallback);
+            found = bootable(path);
+        }
+    }
+    unmount_drive();
+    return found;
+}
+
 static void *read_payload(const char *path, bool boot)
 {
     FIL file;
@@ -217,6 +251,15 @@ static void *load_path(DISC_INTERFACE *device, const char *path, unsigned key)
 void *load_boot(DISC_INTERFACE *device, unsigned key)
 {
     return key < KEY_COUNT ? load_path(device, boot_keys[key].fallback, key) : NULL;
+}
+
+void *load_selected(DISC_INTERFACE *device, const char *path)
+{
+    FATFS fs;
+    drive = device;
+    void *payload = f_mount(&fs, "", 1) == FR_OK ? read_payload(path, true) : NULL;
+    unmount_drive();
+    return payload;
 }
 
 void *load_fat(DISC_INTERFACE *device, const char *path)
@@ -294,19 +337,8 @@ static const char *update_key(unsigned key, const char *path)
         return "Cannot remove staged assignment.";
     if (!path)
         return !exists || f_unlink(target) == FR_OK ? NULL : "Could not clear the hotkey.";
-    FILINFO info;
-    if (f_stat(path, &info) != FR_OK || (info.fattrib & AM_DIR) || info.fsize < 256 ||
-        info.fsize > BOOT_LIMIT)
-        return "DOL missing or invalid size.";
-    FIL dol;
-    unsigned char header[256];
-    UINT n = 0;
-    if (f_open(&dol, path, FA_READ) != FR_OK)
-        return "Cannot open DOL.";
-    FRESULT result = f_read(&dol, header, sizeof(header), &n);
-    if (f_close(&dol) != FR_OK || result != FR_OK || n != sizeof(header) ||
-        !valid_boot_header(header, info.fsize))
-        return "Invalid DOL header or section bounds.";
+    if (!bootable(path))
+        return "Missing or invalid DOL.";
     if (exists && binding(key, old) && !strcmp(path, old))
         return NULL;
     InstallFile entry = {.data = (void *)path, .size = strlen(path)};

@@ -24,3 +24,4 @@ void *package_browser(void);
 struct lfs;
 const char *save_start(struct lfs *fs, const void *data, size_t size);
 void hotkey_menu(void);
+void *launch_menu(void);

@@ -126,8 +126,13 @@ test:
 	@mkdir -p $(BUILD)
 	@cc -std=gnu11 -Wall -Wextra -Werror -idirafter $(LIBOGC_INC) tests/storage.c source/etc/dol.c source/etc/ffshim.c source/fatfs/ff.c source/fatfs/ffunicode.c -Wno-unused-function -o $(BUILD)/test-storage
 	@$(BUILD)/test-storage
-	@cc -std=gnu11 -Wall -Wextra -Werror -Itests/mock tests/ui.c -o $(BUILD)/test-ui
+	@cd $(BUILD) && cc -std=gnu11 -Wall -Wextra -Werror $(TEST_FLAGS) -I../tests/mock \
+        -idirafter $(DEVKITPRO)/portlibs/ppc/include ../tests/ui.c ../source/art.S -l:libz.so.1 -o test-ui
 	@$(BUILD)/test-ui
+	@cd $(BUILD) && cc -std=gnu11 -Wall -Wextra -Werror $(TEST_FLAGS) -I../tests/mock \
+        -ffunction-sections -fdata-sections -Wl,--gc-sections -idirafter $(LIBOGC_INC) \
+        -idirafter $(DEVKITPRO)/portlibs/ppc/include ../tests/browser.c ../source/art.S -l:libz.so.1 -o test-browser
+	@$(BUILD)/test-browser
 	@cc -std=gnu11 -Wall -Wextra -Werror tests/flash.c source/packages/flash.c source/lfs/lfs.c source/lfs/lfs_util.c -o $(BUILD)/test-flash
 	@$(BUILD)/test-flash
 	@cc -std=gnu11 -Wall -Wextra -Werror -Itests/mock -idirafter $(LIBOGC_INC) tests/flash_io.c source/lfs/lfs.c source/lfs/lfs_util.c -o $(BUILD)/test-flash-io
@@ -195,6 +200,7 @@ $(OUTPUT).elf: $(OFILES)
 $(OFILES): $(DEPSDIR)/../ipl.ld $(DEPSDIR)/../Makefile
 
 $(OFILES_SOURCES) : $(HFILES)
+art.o: $(DEPSDIR)/../assets/gui.bin
 browser.o: $(wildcard $(DEPSDIR)/../.catalog/catalog.h)
 
 #---------------------------------------------------------------------------------

@@ -21,11 +21,26 @@ shortcuts, menus and download cancellation.
 The loader checks DOL section bounds and the entry point before launch.
 If no valid payload is found, press A to retry or Z to open the menu.
 
+### GUI v2
+
+Hold Z to open the graphical menu. Up/Down moves the highlight, A opens the
+selection and B goes back. Left/Right moves by five entries on paged lists.
+B on the home screen resumes normal boot. The default preview shows the
+first valid card DOL in boot order, excluding USB and the internal START slot.
+The network indicator reflects the current IP configuration. Opening the
+menu alone does not start DHCP.
+
+- **Launch** browses a device and runs a validated DOL without changing any hotkeys.
+- **Download packages** opens Dolphin Depot or a configured signed catalog.
+- **Boot hotkeys** edits assignments on the selected device.
+- **Hardware** groups KunaiGC activation and passthrough controls. Leaving
+  this submenu releases passthrough.
+
 ### Assign boot hotkeys
 
 Hold Z and select **Boot hotkeys**. Pick MMCE A/B, SD
-Gecko A/B or SD2SP2. Each row shows the assigned DOL path, an existing
-legacy file or a dash. Choose a row with Up/Down and press A to browse.
+Gecko A/B or SD2SP2. Each row shows the assigned filename, an existing
+legacy file or **Unassigned**. Choose a row with Up/Down and press A to browse.
 Press A to enter a folder or select a DOL, Left/Right to page and B to go
 up one folder. START confirms the new assignment. X on a row restores
 the original lookup after confirmation. Neither operation moves the DOL.
@@ -66,11 +81,12 @@ source with Up/Down and A. Only opening a source starts DHCP.
 
 Use Up/Down to browse, Left/Right to change pages, A to download and B
 to cancel during transfer. After verification, choose a destination.
+Press X on this screen to inspect any companion files.
 
 - **RAM** launches the DOL once without saving.
 - **MMCE A/B, SD Gecko A/B or SD2SP2** opens the hotkey picker. Select
   Default, a button, or **Install without assigning a hotkey**. Press A to
-  install. START confirms changing an occupied assignment. X switches
+  review the install and START to confirm. X switches
   between a Depot package's original path and `/KUNAIGC/apps/<slug>.dol`.
   Companions keep their archive paths. Y toggles a DOL-only install.
 - **Internal START slot** saves only the DOL to LittleFS as `swiss.dol`,
@@ -148,6 +164,24 @@ ignored by Git. To update the index, rerun the generator with the complete
 list (up to 24 packages, 16 MiB each, subject to available memory) and the
 same endpoint and key. Upload the hash-named DOLs before the index and
 signature. Existing loaders can fetch the new entries without a rebuild.
+
+## GUI assets
+
+The normal build uses the checked-in `assets/gui.bin`. It includes the
+background, console, icon masks and proportional glyphs. To regenerate it
+from the repository root's KunaiLoader directory, run:
+
+```sh
+npm install --no-save --package-lock=false @napi-rs/canvas@1.2.1 @fontsource/lato@5.3.1
+node tools/gui.cjs
+```
+
+The header and lid use the original `source/gfx/kunai_logo.h` bitmap.
+The console image is adapted from [Gamecube-console.png](https://commons.wikimedia.org/wiki/File:Gamecube-console.png)
+by Evan-Amos and Alphathon. The controller, cable and card were removed,
+the image resized and the Kunai jewel added during packing. The photo and
+its adaptations are [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+The Lato glyphs are distributed under the [SIL Open Font License](assets/Lato-LICENSE.txt).
 
 ## Build and test
 
