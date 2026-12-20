@@ -28,6 +28,10 @@ typedef enum {
 } Icon;
 
 void ui_init(GXRModeObj *mode);
+enum { THEME_SEED = 0x7bf0d6 };
+int ui_theme(void);
+void ui_set_theme(int rgb);
+void ui_theme_editor(unsigned channel, bool fine);
 void ui_flash(unsigned free_kib, unsigned total_kib);
 void ui_status(const char *device, bool online);
 void ui_home(unsigned cursor, const char *app, const char *device);

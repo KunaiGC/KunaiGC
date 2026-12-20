@@ -56,7 +56,7 @@ retried automatically. If shutdown fails, check the card mode before use.
 ## Kunai Flash Manager
 
 The header shows free and total LittleFS capacity in KiB. The bar shows
-allocated space and turns pink at 90% usage. Capacity excludes the reserved
+allocated space and uses the theme’s warning color at 90% usage. Capacity excludes the reserved
 recovery area. The display refreshes after flash operations. An unavailable
 filesystem is never formatted automatically.
 

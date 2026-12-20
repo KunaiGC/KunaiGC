@@ -49,8 +49,8 @@ int main(int argc, char **argv)
         ui_flash(10240, 16128);
         ui_home(0, "Swiss", "MMCE A");
         assert(width(SMALL, capacity) <= METER_WIDTH - 92);
-        assert(frame[68 * STRIDE + 2 * (METER_X + 6)] == mint.y);
-        assert(frame[68 * STRIDE + 2 * (METER_X + 150)] != mint.y);
+        assert(frame[68 * STRIDE + 2 * (METER_X + 6)] == palette.accent.y);
+        assert(frame[68 * STRIDE + 2 * (METER_X + 150)] != palette.accent.y);
         assert(ready && ui_wait() == 8 && ui_held() == 4);
         // Only the requested D-pad arms should carry bright arrowheads.
         for (Icon icon = DP_LEFT; icon <= DP_VERTICAL; ++icon) {
@@ -64,15 +64,16 @@ int main(int argc, char **argv)
         ui_present();
         assert(swaps == 1);
         unsigned y = 166 * h / 480;
-        assert(__xfb_back[y * STRIDE + 2 * 48] == mint.y);
-        assert(__xfb_back[y * STRIDE + 2 * 38] != mint.y);
+        assert(__xfb_back[y * STRIDE + 2 * 48] == palette.accent.y);
+        assert(__xfb_back[y * STRIDE + 2 * 38] != palette.accent.y);
         for (unsigned i = h * STRIDE; i < FRAME_BYTES; i++)
             assert(!__xfb_back[i]);
         if (capture && h == 480)
             dump("build/gui-home.yuv");
         ui_flash(0, 1792);
         ui_home(3, "Swiss", "MMCE A");
-        assert(used_pixels == METER_WIDTH && frame[68 * STRIDE + 2 * (METER_X + 150)] == pink.y);
+        assert(used_pixels == METER_WIDTH &&
+               frame[68 * STRIDE + 2 * (METER_X + 150)] == palette.warning.y);
         ui_flash(1792, 1792);
         assert(used_pixels == 0);
         ui_flash(0, 0);
@@ -106,5 +107,29 @@ int main(int argc, char **argv)
         ui_controls("START   Confirm", "Cancel", NAV_CONFIRM);
         ui_present();
     }
+    for (int r = 0; r <= 255; r += 17)
+        for (int g = 0; g <= 255; g += 17)
+            for (int b = 0; b <= 255; b += 17) {
+                ui_set_theme(r << 16 | g << 8 | b);
+                assert(palette.accent.y - palette.ink.y >= 110);
+                assert(palette.text.y >= 220 && palette.label.y >= 170);
+            }
+    GXRModeObj preview = {640, 480};
+    ui_init(&preview);
+    front = __xfb;
+    ui_set_theme(0xff8247);
+    ui_theme_editor(1, false);
+    ui_present();
+    if (capture)
+        dump("build/gui-theme.yuv");
+    ui_home(0, "Swiss", "MMCE A");
+    ui_present();
+    if (capture)
+        dump("build/gui-theme-home.yuv");
+    assert(frame[1] != art.background[1]);
+    ui_set_theme(-1);
+    begin();
+    assert(frame[1] == art.background[1] && !memcmp(&palette, &original, sizeof(palette)));
+    puts("Theme contrast across 4096 colors and original artwork restoration passed");
     puts("480/576-line rendering, buffer swaps, pagination and controller tests passed");
 }

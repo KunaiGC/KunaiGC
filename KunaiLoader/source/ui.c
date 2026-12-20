@@ -43,12 +43,81 @@ typedef enum { SMALL, BODY, TITLE } Font;
 typedef struct {
     u8 y, cb, cr;
 } Color;
-static const Color white = {228, 132, 128}, lilac = {170, 161, 130}, muted = {184, 143, 128},
-                   mint = {189, 132, 79}, dark = {36, 141, 123}, shadow = {111, 138, 94},
-                   pink = {170, 116, 174};
+typedef struct {
+    Color text, label, muted, accent, ink, shadow, warning, track;
+} Palette;
+static const Palette original = {{228, 132, 128}, {170, 161, 130}, {184, 143, 128}, {189, 132, 79},
+                                 {36, 141, 123},  {111, 138, 94},  {170, 116, 174}, {76, 151, 129}};
+static Palette palette;
+static int theme = -1;
+static u8 tint_cb[256], tint_cr[256];
+
+int ui_theme(void) { return theme; }
+
+// Use the same limited-range BT.601 conversion as the asset packer.
+static Color rgb_color(int rgb)
+{
+    int r = rgb >> 16, g = (rgb >> 8) & 255, b = rgb & 255;
+    return (Color){16 + (66 * r + 129 * g + 25 * b + 128) / 256,
+                   128 + (-38 * r - 74 * g + 112 * b) / 256,
+                   128 + (112 * r - 94 * g - 18 * b) / 256};
+}
+
+static Color blend(Color a, Color b, int amount)
+{
+    return (Color){a.y + (b.y - a.y) * amount / 255, a.cb + (b.cb - a.cb) * amount / 255,
+                   a.cr + (b.cr - a.cr) * amount / 255};
+}
+
+void ui_set_theme(int rgb)
+{
+    theme = rgb < 0 || rgb > 0xffffff ? -1 : rgb;
+    palette = original;
+    if (theme < 0)
+        return;
+    const Color black = {16, 128, 128}, paper = {235, 128, 128};
+    Color base = rgb_color(theme);
+    // Raise dark accents toward white so even black and blue remain legible.
+    Color accent = base;
+    if (base.y < 148)
+        accent = blend(base, paper, (149 - base.y) * 255 / (235 - base.y));
+    palette.accent = accent;
+    palette.text = blend(accent, paper, 232);
+    palette.label = blend(accent, paper, 88);
+    palette.muted = blend(black, blend(accent, paper, 186), 212);
+    palette.ink = blend(black, base, 20);
+    palette.shadow = blend(black, accent, 130);
+    palette.track = blend(black, palette.label, 82);
+    Color inverse = rgb_color(0xffffff ^ theme);
+    // A complementary hue alone cannot distinguish a grayscale warning.
+    palette.warning = accent.y < 190 ? blend(inverse, paper, 180) : blend(inverse, paper, 104);
+    // Both packed images use indigo lighting. Map its chroma to the new hue
+    // while preserving luminance, antialiasing and the console's shading.
+    for (int i = 0; i < 256; ++i) {
+        int amount = i <= 128 ? 0 : i >= 192 ? 160 : (i - 128) * 5 / 2;
+        Color tint = blend(black, base, amount);
+        tint_cb[i] = tint.cb;
+        tint_cr[i] = tint.cr;
+    }
+}
+
+static void copy_art(u8 *dst, const u8 *src, size_t size)
+{
+    if (theme < 0) {
+        memcpy(dst, src, size);
+        return;
+    }
+    for (size_t i = 0; i < size; i += 4) {
+        dst[i] = src[i];
+        dst[i + 1] = tint_cb[src[i + 1]];
+        dst[i + 2] = src[i + 2];
+        dst[i + 3] = tint_cr[src[i + 1]];
+    }
+}
 
 void ui_init(GXRModeObj *mode)
 {
+    ui_set_theme(-1);
     video = mode;
     back = __xfb_back;
 }
@@ -157,23 +226,23 @@ static void begin(void)
             return;
         ready = true;
     }
-    memcpy(frame, art.background, sizeof(frame));
+    copy_art(frame, art.background, sizeof(frame));
     dirty = true;
     if (storage[0]) {
-        box(METER_X, 22, 8, 8, 4, mint);
-        text(METER_X + 14, 26, 144, SMALL, white, storage);
+        box(METER_X, 22, 8, 8, 4, palette.accent);
+        text(METER_X + 14, 26, 144, SMALL, palette.text, storage);
     }
-    stamp(498, 26, art.icons[NETWORK], connected ? mint : muted);
-    text(528, 26, 72, SMALL, connected ? white : muted, connected ? "Online" : "Offline");
-    text(METER_X, 50, 92, SMALL, lilac, "Kunai Flash");
+    stamp(498, 26, art.icons[NETWORK], connected ? palette.accent : palette.muted);
+    text(528, 26, 72, SMALL, connected ? palette.text : palette.muted,
+         connected ? "Online" : "Offline");
+    text(METER_X, 50, 92, SMALL, palette.label, "Kunai Flash");
     int n = width(SMALL, capacity);
-    text(600 - n, 50, n, SMALL, white, capacity);
+    text(600 - n, 50, n, SMALL, palette.text, capacity);
     if (used_pixels >= 0) {
-        const Color track = {76, 151, 129};
-        box(METER_X, 64, METER_WIDTH, 8, 4, track);
+        box(METER_X, 64, METER_WIDTH, 8, 4, palette.track);
         if (used_pixels)
             box(METER_X, 64, used_pixels, 8, used_pixels < 8 ? 0 : 4,
-                used_pixels * 10 >= METER_WIDTH * 9 ? pink : mint);
+                used_pixels * 10 >= METER_WIDTH * 9 ? palette.warning : palette.accent);
     }
 }
 
@@ -204,27 +273,27 @@ static void controller(int x, int cy, Icon icon)
 static void item(int x, int y, int w, int h, bool selected, Icon icon, const char *name,
                  const char *detail)
 {
-    Color fg = selected ? dark : white;
+    Color fg = selected ? palette.ink : palette.text;
     if (selected) {
-        box(x, y + 3, w, h, 7, shadow);
-        box(x, y, w, h, 7, mint);
+        box(x, y + 3, w, h, 7, palette.shadow);
+        box(x, y, w, h, 7, palette.accent);
     }
     int left = x + 14, right = x + w - 14, cy = y + h / 2;
     if (icon > NO_ICON) {
         controller(left - 4, cy, icon);
         left += 38;
     } else if (icon != NO_ICON) {
-        stamp(left, cy, art.icons[icon], selected ? dark : lilac);
+        stamp(left, cy, art.icons[icon], selected ? palette.ink : palette.label);
         left += 34;
     }
     if (detail && *detail) {
         int n = width(SMALL, detail);
         if (n > 334)
             n = 334;
-        text(right - n, cy, n, SMALL, selected ? dark : muted, detail);
+        text(right - n, cy, n, SMALL, selected ? palette.ink : palette.muted, detail);
         right -= n + 14;
     } else if (selected) {
-        stamp(right - 20, cy, art.icons[NEXT], dark);
+        stamp(right - 20, cy, art.icons[NEXT], palette.ink);
         right -= 26;
     }
     text(left, cy, right - left, BODY, fg, name);
@@ -242,20 +311,20 @@ void ui_page(const char *title, const char *detail)
     int n = width(SMALL, detail);
     if (n > 222)
         n = 222;
-    text(40, 113, 548 - n, TITLE, white, title);
-    text(600 - n, 113, n, SMALL, lilac, detail);
+    text(40, 113, 548 - n, TITLE, palette.text, title);
+    text(600 - n, 113, n, SMALL, palette.label, detail);
 }
 
 void ui_hint(unsigned line, const char *s)
 {
     if (line < 2)
-        text(40, 368 + line * 21, 560, SMALL, muted, s);
+        text(40, 368 + line * 21, 560, SMALL, palette.muted, s);
 }
 
 static int prompt(int x, int cy, Icon icon, const char *label)
 {
     controller(x, cy, icon);
-    text(x + 37, cy, 600 - x - 37, SMALL, white, label);
+    text(x + 37, cy, 600 - x - 37, SMALL, palette.text, label);
     return x + 56 + width(SMALL, label);
 }
 
@@ -267,7 +336,7 @@ void ui_options(const char *x, const char *y, const char *note)
     if (*y)
         left = prompt(left, 390, BTN_Y, y);
     if (*note)
-        text(left, 390, 600 - left, SMALL, muted, note);
+        text(left, 390, 600 - left, SMALL, palette.muted, note);
 }
 
 void ui_controls(const char *accept, const char *cancel, Navigation nav)
@@ -292,20 +361,55 @@ void ui_controls(const char *accept, const char *cancel, Navigation nav)
     }
 }
 
+void ui_theme_editor(unsigned channel, bool fine)
+{
+    static const char *const labels[] = {"Red", "Green", "Blue"};
+    int rgb = theme < 0 ? THEME_SEED : theme;
+    char hex[8];
+    snprintf(hex, sizeof(hex), "#%06X", (unsigned)rgb);
+    ui_page("Theme color", theme < 0 ? "Original" : "Custom");
+    box(40, 146, 86, 46, 7, palette.muted);
+    box(42, 148, 82, 42, 5, rgb_color(rgb));
+    text(144, 169, 148, TITLE, palette.text, hex);
+    const Color samples[] = {palette.track, palette.shadow, palette.accent, palette.label,
+                             palette.text};
+    for (int i = 0; i < 5; ++i)
+        box(354 + i * 50, 152, 46, 34, 5, samples[i]);
+    for (unsigned i = 0; i < 3; ++i) {
+        int y = 206 + 49 * i, shift = 16 - 8 * i;
+        unsigned value = (rgb >> shift) & 255;
+        bool active = channel == i;
+        char number[4];
+        snprintf(number, sizeof(number), "%u", value);
+        item(40, y, 560, 40, active, NO_ICON, labels[i], number);
+        // Each bar previews the full range of one channel at the current values
+        // of the other two. One sample per chroma pair.
+        for (int x = 0; x < 360; x += 2) {
+            int sample = (rgb & ~(255 << shift)) | ((x * 255 / 358) << shift);
+            box(156 + x, y + 14, 2, 12, 0, rgb_color(sample));
+        }
+        int x = 156 + 2 * (value * 179 / 255);
+        box(x - 4, y + 8, 10, 24, 4, palette.ink);
+        box(x - 2, y + 10, 6, 20, 3, palette.text);
+    }
+    ui_options("Original", fine ? "Step 1" : "Step 16", "Preview until saved");
+    ui_controls("Save", "Cancel", NAV_EDIT);
+}
+
 void ui_home(unsigned cursor, const char *app, const char *device)
 {
     static const char *names[] = {"Launch", "Download packages", "Boot hotkeys", "Flash Manager",
                                   "System Tools"};
     begin();
     for (int i = 0; i < SIDE; i++)
-        memcpy(frame + (101 + i) * STRIDE + 362 * 2, art.console + i * SIDE * 2, SIDE * 2);
-    text(40, 131, 260, SMALL, lilac, "M A I N   M E N U");
+        copy_art(frame + (101 + i) * STRIDE + 362 * 2, art.console + i * SIDE * 2, SIDE * 2);
+    text(40, 131, 260, SMALL, palette.label, "M A I N   M E N U");
     static const Icon icons[] = {PLAY, DOWNLOAD, PAD, CARD, CHIP};
     for (unsigned i = 0; i < HOME_ITEMS; i++)
         item(40, 151 + i * 49, 262, 42, cursor == i, icons[i], names[i], "");
-    center(464, 329, 246, SMALL, lilac, "D E F A U L T   B O O T");
-    center(464, 354, 246, TITLE, white, app);
-    center(464, 380, 246, SMALL, muted, device);
+    center(464, 329, 246, SMALL, palette.label, "D E F A U L T   B O O T");
+    center(464, 354, 246, TITLE, palette.text, app);
+    center(464, 380, 246, SMALL, palette.muted, device);
     ui_controls("Open", "Boot", NAV_MOVE);
 }
 
@@ -326,7 +430,7 @@ void ui_message(const char *title, const char *message)
         if (*message == '\n')
             message++;
         line[n] = 0;
-        text(42, y, 556, BODY, white, line);
+        text(42, y, 556, BODY, palette.text, line);
     }
 }
 
@@ -343,12 +447,12 @@ void ui_progress(const char *label, unsigned percent, const char *hint)
         percent = 100;
     snprintf(value, sizeof(value), "%u%%", percent);
     ui_page(label, value);
-    box(40, 219, 560, 16, 6, shadow);
+    box(40, 219, 560, 16, 6, palette.shadow);
     int w = (percent * 560 / 100) & ~1;
     if (w)
-        box(40, 219, w, 16, w < 12 ? 0 : 6, mint);
+        box(40, 219, w, 16, w < 12 ? 0 : 6, palette.accent);
     if (hint)
-        text(40, 267, 560, BODY, white, hint);
+        text(40, 267, 560, BODY, palette.text, hint);
     else
         ui_controls("", "Cancel", NAV_NONE);
     ui_present();

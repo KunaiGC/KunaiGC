@@ -383,12 +383,52 @@ static void system_info(void)
     report("System Information", detail);
 }
 
+static void edit_theme(void)
+{
+    int saved = ui_theme();
+    unsigned channel = 0;
+    bool fine = false;
+    for (;;) {
+        ui_theme_editor(channel, fine);
+        u16 keys = ui_wait();
+        if (keys & PAD_BUTTON_B) {
+            ui_set_theme(saved);
+            return;
+        }
+        if (keys & PAD_BUTTON_A) {
+            if (saved != ui_theme()) {
+                const char *error = internal_set_theme(ui_theme());
+                refresh_flash();
+                if (error) {
+                    ui_set_theme(saved);
+                    message(error);
+                }
+            }
+            return;
+        }
+        channel = ui_move(channel, 3, keys);
+        if (keys & PAD_BUTTON_X)
+            ui_set_theme(-1);
+        else if (keys & PAD_BUTTON_Y)
+            fine = !fine;
+        else if (keys & (PAD_BUTTON_LEFT | PAD_BUTTON_RIGHT)) {
+            int rgb = ui_theme() < 0 ? THEME_SEED : ui_theme();
+            int shift = 16 - 8*channel;
+            int value = (rgb >> shift) & 255;
+            int delta = fine ? 1 : 16;
+            value += keys & PAD_BUTTON_RIGHT ? delta : -delta;
+            value = value < 0 ? 0 : value > 255 ? 255 : value;
+            ui_set_theme((rgb & ~(255 << shift)) | (value << shift));
+        }
+    }
+}
+
 void *system_tools(void)
 {
     static const char *const tools[] = {"IPL Manager", "SRAM Manager", "System Information",
-                                        "Kunai Hardware"};
+                                        "Kunai Hardware", "Theme color"};
     for (;;) {
-        int action = choose("System Tools", tools, 4, "Backups use SD or MMCE.");
+        int action = choose("System Tools", tools, 5, "Backups use SD or MMCE.");
         if (action < 0)
             return NULL;
         if (action == 0) {
@@ -399,7 +439,9 @@ void *system_tools(void)
             sram_menu();
         else if (action == 2)
             system_info();
-        else
+        else if (action == 3)
             hardware_menu();
+        else
+            edit_theme();
     }
 }

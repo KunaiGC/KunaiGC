@@ -54,6 +54,45 @@ int crypto_hash_sha256(unsigned char *out, const unsigned char *in, unsigned lon
 
 const Storage *card_named(const char *name) { return !strcmp(name, card.name) ? &card : NULL; }
 void *allocate_dol(uint64_t size) { return malloc(size); }
+static int stored_rgb = -1;
+static bool theme_error;
+static unsigned theme_writes;
+const char *internal_set_theme(int rgb)
+{
+    ++theme_writes;
+    if (theme_error)
+        return "Write failed";
+    stored_rgb = rgb;
+    return NULL;
+}
+static void test_theme_editor(void)
+{
+    assert(ui_theme() == -1);
+    keys = (u16[]){PAD_BUTTON_RIGHT, PAD_BUTTON_B, 0};
+    edit_theme();
+    assert(!*keys && ui_theme() == -1 && !theme_writes);
+    keys = (u16[]){PAD_BUTTON_RIGHT, PAD_BUTTON_DOWN,  PAD_BUTTON_Y, PAD_BUTTON_LEFT,
+                   PAD_BUTTON_DOWN,  PAD_BUTTON_RIGHT, PAD_BUTTON_A, 0};
+    edit_theme();
+    assert(!*keys && stored_rgb == THEME_SEED + 0x100000 - 0x100 + 1);
+    assert(ui_theme() == stored_rgb && theme_writes == 1);
+    keys = (u16[]){PAD_BUTTON_X, PAD_BUTTON_B, 0};
+    edit_theme();
+    assert(!*keys && ui_theme() == stored_rgb && theme_writes == 1);
+    theme_error = true;
+    keys = (u16[]){PAD_BUTTON_LEFT, PAD_BUTTON_A, PAD_BUTTON_B, 0};
+    edit_theme();
+    assert(!*keys && ui_theme() == stored_rgb && theme_writes == 2);
+    theme_error = false;
+    keys = (u16[]){PAD_BUTTON_X, PAD_BUTTON_A, 0};
+    edit_theme();
+    assert(!*keys && ui_theme() == -1 && stored_rgb == -1 && theme_writes == 3);
+    keys = (u16[]){PAD_BUTTON_A, 0};
+    edit_theme();
+    assert(!*keys && theme_writes == 3);
+    puts("Theme preview, fine adjustment, save, rollback and reset passed");
+}
+
 bool internal_ipl_target(IplTarget *target)
 {
     *target = saved_target;
@@ -183,6 +222,7 @@ int main(int argc, char **argv)
     test_video_modes();
     GXRModeObj mode = {.fbWidth = 640, .xfbHeight = 480};
     ui_init(&mode);
+    test_theme_editor();
     ui_flash(872, 1792);
     keys = (u16[]){PAD_BUTTON_UP, PAD_BUTTON_UP, PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_B, 0};
     assert(!ipl_menu() && !*keys && !configured && !settings_writes);

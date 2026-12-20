@@ -1,6 +1,9 @@
 #pragma once
 #include "ffshim.h"
 
+// A 24-bit RGB value, or -1 for the original artwork and palette.
+int internal_theme(void);
+const char *internal_set_theme(int rgb);
 bool internal_list(const char *dir, unsigned page, DolPage *out);
 bool internal_keys(KeyMap *map);
 const char *internal_set_key(unsigned key, const char *path);

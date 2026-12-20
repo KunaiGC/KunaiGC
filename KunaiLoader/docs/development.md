@@ -109,7 +109,7 @@ build/test-system-ui --capture
 With FFmpeg installed, convert the 640 × 480 framebuffers from the loader directory.
 
 ```sh
-for screen in home depot buttons ipl sram; do
+for screen in home depot buttons ipl sram theme theme-home; do
   ffmpeg -y -f rawvideo -pix_fmt yuyv422 -s 640x480 \
     -i "build/gui-$screen.yuv" -frames:v 1 "docs/images/$screen.png"
 done

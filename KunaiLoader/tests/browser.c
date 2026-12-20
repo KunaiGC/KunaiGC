@@ -111,7 +111,12 @@ const char *install_key(DISC_INTERFACE *d, const char *path, const Bundle *b, un
     writes++;
     return NULL;
 }
-static unsigned deletes, updates;
+static unsigned deletes, updates, theme_reads;
+int internal_theme(void)
+{
+    ++theme_reads;
+    return 0x0210ff;
+}
 const char *internal_delete(const char *path)
 {
     assert(!strcmp(path, "/Swiss.dol"));
@@ -142,6 +147,12 @@ int main(int argc, char **argv)
 {
     GXRModeObj mode = {640, 480};
     ui_init(&mode);
+    assert(!theme_reads);
+    refresh_flash();
+    assert(ui_theme() == 0x0210ff && theme_reads == 1);
+    ui_set_theme(-1);
+    refresh_flash();
+    assert(ui_theme() == -1 && theme_reads == 1);
     script = (u16[]){PAD_BUTTON_A, PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_B, 0};
     flash_manager();
     assert(!deletes && !*script);

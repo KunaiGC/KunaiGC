@@ -9,6 +9,26 @@ the console ROM and boot images, or **SRAM Manager** for console settings.
 | :---: | :---: |
 | ![IPL Manager with Kunai Flash selected as the default](images/ipl.png) | ![SRAM editor showing language, sound, video and screen position](images/sram.png) |
 
+## Theme color
+
+Open **System Tools → Theme color** to choose a main color. The editor shows
+the exact hex value and a live preview of the shades used throughout the menu.
+The background, console artwork, text, highlights and meters follow the color.
+Dark highlights are lightened for readability. Controller icons keep their
+GameCube colors.
+
+| Color editor | Home screen |
+| :---: | :---: |
+| ![RGB controls set to orange](images/theme.png) | ![Home screen using the orange theme](images/theme-home.png) |
+
+- **Up / Down** selects red, green or blue. **Left / Right** adjusts the value.
+- **Y** switches between steps of 16 and 1. **X** previews the original theme.
+- **A** saves to Kunai Flash. **B** cancels and restores the previous theme.
+
+Only saving a changed color writes to LittleFS. The file `/KUNAIGC/theme.rgb`
+contains three bytes in RGB order. Saving the original theme removes this file.
+If the setting is missing or unreadable, KunaiLoader uses its original palette.
+
 ## Inspect or back up the original IPL
 
 KunaiLoader reads the original 2 MiB ROM twice in blocks and compares

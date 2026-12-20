@@ -164,6 +164,42 @@ static const char *store_setting(const char *target, const void *data, size_t le
     return NULL;
 }
 
+static const char theme_file[] = "/KUNAIGC/theme.rgb";
+
+int internal_theme(void)
+{
+    if (!mount_flash())
+        return -1;
+    lfs_file_t file;
+    int rgb = -1;
+    if (!lfs_file_open(&lfs, &file, theme_file, LFS_O_RDONLY)) {
+        uint8_t bytes[3];
+        bool ok = lfs_file_size(&lfs, &file) == sizeof(bytes) &&
+                  lfs_file_read(&lfs, &file, bytes, sizeof(bytes)) == sizeof(bytes);
+        if (!lfs_file_close(&lfs, &file) && ok)
+            rgb = bytes[0] << 16 | bytes[1] << 8 | bytes[2];
+    }
+    lfs_unmount(&lfs);
+    return rgb;
+}
+
+const char *internal_set_theme(int rgb)
+{
+    if (rgb < -1 || rgb > 0xffffff)
+        return "Invalid theme color.";
+    if (!mount_flash())
+        return "Cannot access Kunai Flash.";
+    uint8_t bytes[3] = {0};
+    if (rgb >= 0) {
+        bytes[0] = rgb >> 16;
+        bytes[1] = rgb >> 8;
+        bytes[2] = rgb;
+    }
+    const char *error = store_setting(theme_file, rgb < 0 ? NULL : bytes, sizeof(bytes));
+    lfs_unmount(&lfs);
+    return error;
+}
+
 const char *internal_set_key(unsigned key, const char *path)
 {
     if (key >= KEY_COUNT || !mount_flash())

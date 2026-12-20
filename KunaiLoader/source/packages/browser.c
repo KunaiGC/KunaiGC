@@ -165,6 +165,12 @@ static unsigned first_row(unsigned pos) { return pos / UI_PAGE * UI_PAGE; }
 
 void refresh_flash(void)
 {
+    // Load preferences only when a screen is needed, after the USB boot probe.
+    static bool theme_loaded;
+    if (!theme_loaded) {
+        ui_set_theme(internal_theme());
+        theme_loaded = true;
+    }
     unsigned available, total_kib;
     if (internal_space(&available, &total_kib))
         ui_flash(available, total_kib);

@@ -73,11 +73,11 @@ lists, <kbd>A</kbd> to select and <kbd>B</kbd> to go back. On the home screen,
 | **[Download packages](#download-packages)** | Try homebrew from RAM or install it to a device. |
 | **[Boot hotkeys](docs/storage.md#assign-boot-hotkeys)** | Choose a device, button and DOL. Confirm with <kbd>START</kbd> or reset a binding with <kbd>X</kbd>. |
 | **[Flash Manager](docs/storage.md#kunai-flash-manager)** | Delete internal DOLs, clear the START slot or update KunaiLoader. |
-| **[System Tools](docs/system-tools.md)** | Manage IPL images and SRAM, inspect hardware or control KunaiGC passthrough. |
+| **[System Tools](docs/system-tools.md)** | Choose a [theme color](docs/system-tools.md#theme-color), manage IPL images and SRAM, or inspect hardware. |
 
 The **Default Boot** panel previews the verified IPL or first valid default DOL. It excludes
 USB uploads and the START slot. The header shows free and total LittleFS space.
-The bar tracks used space and turns pink at 90%.
+The bar tracks used space and switches to the warning color at 90%.
 
 ## Download packages
 
