@@ -9,6 +9,22 @@ static GXRModeObj *video;
 static u8 *back;
 static bool dirty, ready, connected;
 static char storage[24];
+enum { METER_X = 328, METER_WIDTH = 272 };
+static char capacity[48] = "Unavailable";
+static int used_pixels = -1;
+
+void ui_flash(unsigned free_kib, unsigned total_kib)
+{
+    if (!total_kib || free_kib > total_kib) {
+        strcpy(capacity, "Unavailable");
+        used_pixels = -1;
+        return;
+    }
+    snprintf(capacity, sizeof(capacity), "%u free / %u KiB", free_kib, total_kib);
+    // Each YCbCr pair shares chroma. Round the fill to an even pixel count.
+    used_pixels =
+        (int)(((total_kib - free_kib) * (METER_WIDTH / 2) + total_kib / 2) / total_kib) * 2;
+}
 
 // tools/gui.cjs packs static imagery as Y0/Cb/Y1/Cr and glyphs as alpha masks.
 // Compose in cached memory. Each display update is one sequential XFB copy.
@@ -143,11 +159,21 @@ static void begin(void)
     memcpy(frame, art.background, sizeof(frame));
     dirty = true;
     if (storage[0]) {
-        box(380, 44, 8, 8, 4, mint);
-        text(394, 48, 98, SMALL, white, storage);
+        box(METER_X, 22, 8, 8, 4, mint);
+        text(METER_X + 14, 26, 144, SMALL, white, storage);
     }
-    stamp(498, 48, art.icons[NETWORK], connected ? mint : muted);
-    text(528, 48, 72, SMALL, connected ? white : muted, connected ? "Online" : "Offline");
+    stamp(498, 26, art.icons[NETWORK], connected ? mint : muted);
+    text(528, 26, 72, SMALL, connected ? white : muted, connected ? "Online" : "Offline");
+    text(METER_X, 50, 92, SMALL, lilac, "Kunai Flash");
+    int n = width(SMALL, capacity);
+    text(600 - n, 50, n, SMALL, white, capacity);
+    if (used_pixels >= 0) {
+        const Color track = {76, 151, 129};
+        box(METER_X, 64, METER_WIDTH, 8, 4, track);
+        if (used_pixels)
+            box(METER_X, 64, used_pixels, 8, used_pixels < 8 ? 0 : 4,
+                used_pixels * 10 >= METER_WIDTH * 9 ? pink : mint);
+    }
 }
 
 static void item(int x, int y, int w, int h, bool selected, Icon icon, const char *name,
@@ -224,13 +250,15 @@ void ui_controls(const char *accept, const char *cancel, const char *extra)
 
 void ui_home(unsigned cursor, const char *app, const char *device)
 {
-    static const char *names[] = {"Launch", "Download packages", "Boot hotkeys", "Hardware"};
+    static const char *names[] = {"Launch", "Download packages", "Boot hotkeys", "Flash Manager",
+                                  "Hardware"};
     begin();
     for (int i = 0; i < SIDE; i++)
         memcpy(frame + (101 + i) * STRIDE + 362 * 2, art.console + i * SIDE * 2, SIDE * 2);
     text(40, 131, 260, SMALL, lilac, "M A I N   M E N U");
+    static const Icon icons[] = {PLAY, DOWNLOAD, PAD, CARD, CHIP};
     for (unsigned i = 0; i < HOME_ITEMS; i++)
-        item(40, 154 + i * 59, 262, 50, cursor == i, i, names[i], "");
+        item(40, 151 + i * 49, 262, 42, cursor == i, icons[i], names[i], "");
     center(464, 329, 246, SMALL, lilac, "D E F A U L T   B O O T");
     center(464, 354, 246, TITLE, white, app);
     center(464, 380, 246, SMALL, muted, device);

@@ -54,10 +54,9 @@ bool internal_keys(KeyMap *map)
         strcpy(map->bindings[KEY_DEFAULT], "/Swiss.dol");
     return true;
 }
-bool internal_list(const char *dir, unsigned page, DolPage *out, int *space)
+bool internal_list(const char *dir, unsigned page, DolPage *out)
 {
     assert(!strcmp(dir, "/") && !page);
-    *space = 1024;
     *out = (DolPage){.count = 1, .names = {"Swiss.dol"}};
     return true;
 }
@@ -75,8 +74,7 @@ const char *internal_set_key(unsigned key, const char *path)
 bool list_dols(DISC_INTERFACE *d, const char *dir, unsigned page, DolPage *out)
 {
     assert(d == devices[4].read);
-    int ignored;
-    return internal_list(dir, page, out, &ignored);
+    return internal_list(dir, page, out);
 }
 void *load_selected(DISC_INTERFACE *d, const char *path)
 {
@@ -112,10 +110,35 @@ const char *install_key(DISC_INTERFACE *d, const char *path, const Bundle *b, un
     writes++;
     return NULL;
 }
+static unsigned deletes, updates;
+const char *internal_delete(const char *path)
+{
+    assert(!strcmp(path, "/Swiss.dol"));
+    ++deletes;
+    return NULL;
+}
+const char *update_loader(bool install)
+{
+    updates += install;
+    return NULL;
+}
 int main(void)
 {
     GXRModeObj mode = {640, 480};
     ui_init(&mode);
+    script = (u16[]){PAD_BUTTON_A, PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    flash_manager();
+    assert(!deletes && !*script);
+    script = (u16[]){PAD_BUTTON_A, PAD_BUTTON_A, PAD_BUTTON_START, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    flash_manager();
+    assert(deletes == 1 && !*script);
+    script = (u16[]){PAD_BUTTON_DOWN, PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    flash_manager();
+    assert(!updates && !*script);
+    script =
+        (u16[]){PAD_BUTTON_DOWN, PAD_BUTTON_A, PAD_BUTTON_START, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    flash_manager();
+    assert(updates == 1 && !*script);
     BootPath app;
     assert(!strcmp(boot_preview(app), "MMCE B") && !strcmp(app, "Swiss"));
     script = (u16[]){PAD_BUTTON_A, PAD_BUTTON_A, 0};
@@ -152,4 +175,11 @@ int main(void)
     assert(!assign_install(devices, "Swiss", "swiss", &bundle, &cancel) && !cancel && writes == 1 &&
            !*script);
     puts("Boot preview, MMCE assignment, path toggle, confirmation and cancellation passed");
+}
+
+bool internal_space(unsigned *available, unsigned *total_kib)
+{
+    *available = 1024;
+    *total_kib = 1792;
+    return true;
 }

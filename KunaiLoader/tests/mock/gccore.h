@@ -24,3 +24,4 @@ u32 PAD_ButtonsHeld(int port);
 #define PAD_BUTTON_X 0x400
 #define PAD_BUTTON_Y 0x800
 #define PAD_BUTTON_START 0x1000
+#define PAD_TRIGGER_Z 0x0010

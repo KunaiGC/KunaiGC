@@ -122,10 +122,12 @@ export BUILD_MAKE := +@mkdir -p $(BUILD) && $(MAKE) --no-print-directory -C $(BU
 all: dol
 
 .PHONY: test
-test:
-	@mkdir -p $(BUILD)
+test: dol
+	@python3 tests/image.py $(DEVKITPPC)/bin/powerpc-eabi-nm
 	@cc -std=gnu11 -Wall -Wextra -Werror -idirafter $(LIBOGC_INC) tests/storage.c source/etc/dol.c source/etc/ffshim.c source/fatfs/ff.c source/fatfs/ffunicode.c -Wno-unused-function -o $(BUILD)/test-storage
 	@$(BUILD)/test-storage
+	@cc -std=gnu11 -Wall -Wextra -Werror -Itests/mock -idirafter $(LIBOGC_INC) tests/gecko.c source/etc/dol.c -o $(BUILD)/test-gecko
+	@$(BUILD)/test-gecko
 	@cd $(BUILD) && cc -std=gnu11 -Wall -Wextra -Werror $(TEST_FLAGS) -I../tests/mock \
         -idirafter $(DEVKITPRO)/portlibs/ppc/include ../tests/ui.c ../source/art.S -l:libz.so.1 -o test-ui
 	@$(BUILD)/test-ui
@@ -197,7 +199,10 @@ DEPENDS	:=	$(OFILES:.o=.d)
 #---------------------------------------------------------------------------------
 # Base DOL
 #---------------------------------------------------------------------------------
-$(OUTPUT).dol: $(OUTPUT).elf
+$(OUTPUT).flash.dol: $(OUTPUT).elf
+	@elf2dol $< $@
+$(OUTPUT).dol: $(OUTPUT).flash.dol $(DEPSDIR)/../tools/flash_image.py
+	@python3 $(DEPSDIR)/../tools/flash_image.py $< $@
 $(OUTPUT).elf: $(OFILES)
 $(OFILES): $(DEPSDIR)/../ipl.ld $(DEPSDIR)/../Makefile
 

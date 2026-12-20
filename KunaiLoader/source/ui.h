@@ -1,10 +1,11 @@
 #pragma once
 #include <gccore.h>
 
-enum { HOME_ITEMS = 4, UI_PAGE = 5 };
+enum { HOME_ITEMS = 5, UI_PAGE = 5 };
 typedef enum { PLAY, DOWNLOAD, PAD, CHIP, CARD, FOLDER, NETWORK, NEXT, NO_ICON } Icon;
 
 void ui_init(GXRModeObj *mode);
+void ui_flash(unsigned free_kib, unsigned total_kib);
 void ui_status(const char *device, bool online);
 void ui_home(unsigned cursor, const char *app, const char *device);
 void ui_page(const char *title, const char *detail);

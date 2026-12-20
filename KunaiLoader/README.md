@@ -6,11 +6,15 @@ payload defaults to `/KUNAIGC/ipl.dol` on FAT or exFAT.
 
 ## Boot controls
 
-Hold START to try internal `swiss.dol` first. An explicit LittleFS assignment
-for the selected key (or Default) takes priority over external devices.
-Missing or invalid internal targets fall through to the external search order of
-USB Gecko B, SD Gecko B, MMCE B, USB Gecko A, SD Gecko A, MMCE A, then SD2SP2.
-A connected USB Gecko waits for the upload handshake.
+KunaiLoader offers USB Gecko uploads before START, hotkeys and all storage.
+It polls both slots, checking B first, so an idle adapter in B does not
+block a sender in A. Press Z while waiting to enter the menu. A failed
+upload or disconnected adapter lets the boot search continue.
+
+After USB, hold START to try internal `swiss.dol`. An explicit LittleFS
+assignment for the selected key (or Default) takes priority over SD and
+MMCE. Missing or invalid internal targets fall through to SD Gecko B,
+MMCE B, SD Gecko A, MMCE A, then SD2SP2.
 
 Hold A, B, X, Y, Left, Right or Up during boot to use an assignment.
 With no shortcut held, the **Default** assignment applies. Down pauses
@@ -35,8 +39,36 @@ menu alone does not start DHCP.
 - **Launch** browses a device and runs a validated DOL without changing any hotkeys.
 - **Download packages** opens Dolphin Depot or a configured signed catalog.
 - **Boot hotkeys** edits assignments on the selected device.
+- **Flash Manager** lets you delete internal DOLs and open FlashUpdater.
 - **Hardware** groups KunaiGC activation and passthrough controls. Leaving
   this submenu releases passthrough.
+
+### Kunai Flash Manager
+
+The header shows free and total LittleFS capacity in KiB. The bar shows
+allocated space and turns pink at 90% usage. Capacity excludes the reserved
+recovery area. The display refreshes after flash operations. An unavailable
+filesystem is never formatted automatically.
+
+Select **Flash Manager → Delete a DOL**, browse to a file, and confirm its
+full path with START. B cancels. Deletion also clears matching internal
+assignments. Deleting `/swiss.dol` frees the START slot. The manager hides
+and protects `/KunaiLoader.dol` and cannot delete folders or non-DOL files.
+
+To update, boot the external **KunaiLoader.dol**, open **Flash Manager →
+FlashUpdater** and confirm with START. Keep power on. The external build
+carries an exact copy of **KunaiLoader.flash.dol** in a transient DOL section
+captured before video initialization. FlashUpdater checks its SHA-256 digest,
+stages it on LittleFS, reads it back and compares every byte before atomically
+replacing `/KunaiLoader.dol`. Leave enough space for both versions during the
+update. A matching interrupted staging file can be retried. Recovery firmware,
+other homebrew and settings stay in place.
+
+KunaiRecovery does not pass a boot-source flag. The installed compact build
+has no update payload. KunaiLoader also disables it for internal chainloads
+and skips installation if the same compact or external build is already at
+the recovery path. For manual installation, use the smaller
+**KunaiLoader.flash.dol** renamed to **KunaiLoader.dol** on LittleFS.
 
 ### Assign boot hotkeys
 
@@ -198,7 +230,7 @@ The Lato glyphs are distributed under the [SIL Open Font License](assets/Lato-LI
 
 ## Build and test
 
-With devkitPPC, MMCE-capable libogc2 and the Jansson, zlib and libsodium
+With Python 3, devkitPPC, MMCE-capable libogc2 and the Jansson, zlib and libsodium
 PPC portlibs installed, run `make` in this directory. The default output is `build/KunaiLoader.dol`. Legacy packaging
 targets are separate and require additional tools or ROM inputs.
 

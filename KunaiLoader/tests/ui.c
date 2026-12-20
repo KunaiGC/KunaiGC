@@ -46,7 +46,11 @@ int main(int argc, char **argv)
         memset(__xfb_back, 0, FRAME_BYTES);
         ui_init(&mode);
         ui_status("MMCE A", true);
+        ui_flash(10240, 16128);
         ui_home(0, "Swiss", "MMCE A");
+        assert(width(SMALL, capacity) <= METER_WIDTH - 92);
+        assert(frame[68 * STRIDE + 2 * (METER_X + 6)] == mint.y);
+        assert(frame[68 * STRIDE + 2 * (METER_X + 150)] != mint.y);
         assert(ready && ui_wait() == 8 && ui_held() == 4);
         assert(front == __xfb_back && swaps == 1);
         ui_present();
@@ -58,6 +62,14 @@ int main(int argc, char **argv)
             assert(!__xfb_back[i]);
         if (capture && h == 480)
             dump("build/gui-home.yuv");
+        ui_flash(0, 1792);
+        ui_home(3, "Swiss", "MMCE A");
+        assert(used_pixels == METER_WIDTH && frame[68 * STRIDE + 2 * (METER_X + 150)] == pink.y);
+        ui_flash(1792, 1792);
+        assert(used_pixels == 0);
+        ui_flash(0, 0);
+        assert(used_pixels < 0 && !strcmp(capacity, "Unavailable"));
+        ui_flash(1024, 1792);
         ui_page("Dolphin Depot", "21 / 69");
         const char *names[] = {"Cubiboot New UI", "Dolphin Depot", "Dolphin Hifi", "Enhanced mGBA",
                                "Eye Dropped"};

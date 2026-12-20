@@ -25,3 +25,6 @@ struct lfs;
 const char *save_start(struct lfs *fs, const void *data, size_t size);
 void hotkey_menu(void);
 void *launch_menu(void);
+const char *flash_loader(struct lfs *fs, const void *data, size_t size, bool install);
+void flash_manager(void);
+void refresh_flash(void);

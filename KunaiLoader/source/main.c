@@ -1,13 +1,12 @@
 #include "ui.h"
-#include "etc/dol.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <sdcard/gcsd.h>
 #include <string.h>
-#include <unistd.h>
-#include <ogc/usbgecko.h>
 #include <ogc/system.h>
 #include "etc/internal.h"
+#include "etc/update.h"
+#include "etc/gecko.h"
 #include "etc/stub.h"
 #include "packages/catalog.h"
 #include "kunaigc/kunaigc.h"
@@ -26,51 +25,6 @@ static const u16 buttons_for_key[KEY_COUNT] = {
     [KEY_Y] = PAD_BUTTON_Y,   [KEY_LEFT] = PAD_BUTTON_LEFT, [KEY_RIGHT] = PAD_BUTTON_RIGHT,
     [KEY_UP] = PAD_BUTTON_UP,
 };
-
-#define PC_READY 0x80
-#define PC_OK 0x81
-#define GC_READY 0x88
-#define GC_OK 0x89
-
-static void *load_usb(int channel)
-{
-    if (!usb_isgeckoalive(channel))
-        return NULL;
-    usb_flush(channel);
-    u8 data = GC_READY;
-    if (usb_sendbuffer_safe(channel, &data, 1) != 1)
-        return NULL;
-    do {
-        if (usb_recvbuffer_safe(channel, &data, 1) != 1)
-            return NULL;
-    } while (data != PC_READY && data != PC_OK);
-    if (data == PC_READY) {
-        usleep(100000);
-        data = GC_OK;
-        if (usb_sendbuffer_safe(channel, &data, 1) != 1)
-            return NULL;
-    }
-    u32 size;
-    if (usb_recvbuffer_safe(channel, &size, sizeof(size)) != sizeof(size))
-        return NULL;
-    size = __builtin_bswap32(size);
-    u8 *payload = allocate_dol(size);
-    if (!payload)
-        return NULL;
-    for (u32 offset = 0; offset < size;) {
-        int chunk = MIN(size - offset, 0xF7D8u);
-        if (usb_recvbuffer_safe(channel, payload + offset, chunk) != chunk) {
-            free(payload);
-            return NULL;
-        }
-        offset += chunk;
-    }
-    if (!valid_boot_header(payload, size)) {
-        free(payload);
-        return NULL;
-    }
-    return payload;
-}
 
 static void hardware_menu(void)
 {
@@ -152,6 +106,9 @@ static void *draw_menu(void)
             hotkey_menu();
             break;
         case 3:
+            flash_manager();
+            break;
+        case 4:
             hardware_menu();
             break;
         }
@@ -178,13 +135,9 @@ static void *find_payload(u16 buttons)
     if (!dol)
         dol = internal_boot(key);
     if (!dol)
-        dol = load_usb(EXI_CHANNEL_1);
-    if (!dol)
         dol = load_boot(&__io_gcsdb, key);
     if (!dol)
         dol = load_boot(&mmce_b, key);
-    if (!dol)
-        dol = load_usb(EXI_CHANNEL_0);
     if (!dol)
         dol = load_boot(&__io_gcsda, key);
     if (!dol)
@@ -198,6 +151,7 @@ static void *find_payload(u16 buttons)
 
 int main(void)
 {
+    capture_update();
     VIDEO_Init();
     PAD_Init();
     GXRModeObj *rmode = VIDEO_GetPreferredMode(NULL);
@@ -239,7 +193,11 @@ int main(void)
     }
     void *dol = NULL;
     for (;;) {
+        dol = gecko_boot(&buttons);
+        if (dol)
+            break;
         if (buttons & PAD_TRIGGER_Z) {
+            refresh_flash();
             dol = draw_menu();
             kunai_disable();
             buttons = 0;
@@ -252,6 +210,7 @@ int main(void)
             dol = find_payload(buttons);
         if (dol)
             break;
+        refresh_flash();
         ui_message("No bootable DOL found",
                    "Check your card or boot assignment.\nDefault path  /KUNAIGC/ipl.dol");
         ui_controls("Retry", "", "Z   Menu");

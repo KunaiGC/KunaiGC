@@ -10,15 +10,11 @@ static bool allowed(const char *path)
     return valid_dol_path(path) && strcasecmp(path, "/KunaiLoader.dol");
 }
 
-bool internal_list(const char *dir, unsigned page, DolPage *out, int *free_kib)
+bool internal_list(const char *dir, unsigned page, DolPage *out)
 {
     memset(out, 0, sizeof(*out));
-    *free_kib = -1;
     if (!mount_flash())
         return false;
-    lfs_ssize_t used = lfs_fs_size(&lfs);
-    if (used >= 0 && (unsigned)used <= lfs.cfg->block_count)
-        *free_kib = (lfs.cfg->block_count - used) * lfs.cfg->block_size / 1024;
     lfs_dir_t d;
     bool ok = lfs_dir_open(&lfs, &d, dir) == 0;
     if (ok) {
@@ -64,6 +60,17 @@ static bool read_dol(const char *path, void **payload)
               valid_boot_header(data, size);
     ok = lfs_file_close(&lfs, &file) == 0 && ok;
     if (payload) {
+        // If a distribution DOL was saved under another name (e.g. START),
+        // disable update capture in its in-memory descriptor before launch.
+        if (ok && !memcmp(data + 0xe4, "KUNAIUP2", 8)) {
+            uint32_t marker =
+                (uint32_t)data[0xec] << 24 | data[0xed] << 16 | data[0xee] << 8 | data[0xef];
+            if (marker >= 256 && marker <= (uint32_t)size - 52 &&
+                !memcmp(data + marker, "KunaiUpdateBase!", 16))
+                memset(data + marker + 16, 0, 4);
+            else
+                ok = false;
+        }
         if (!ok)
             free(data);
         *payload = ok ? data : NULL;
@@ -162,6 +169,42 @@ const char *internal_set_key(unsigned key, const char *path)
     if (key >= KEY_COUNT || !mount_flash())
         return "Cannot access internal flash.";
     const char *error = save_binding(key, path);
+    lfs_unmount(&lfs);
+    return error;
+}
+
+bool internal_space(unsigned *free_kib, unsigned *total_kib)
+{
+    if (!mount_flash())
+        return false;
+    lfs_ssize_t used = lfs_fs_size(&lfs);
+    bool ok = used >= 0 && (unsigned)used <= lfs.cfg->block_count;
+    if (ok) {
+        *total_kib = lfs.cfg->block_count * lfs.cfg->block_size / 1024;
+        *free_kib = *total_kib - used * lfs.cfg->block_size / 1024;
+    }
+    lfs_unmount(&lfs);
+    return ok;
+}
+
+const char *internal_delete(const char *path)
+{
+    if (!allowed(path))
+        return "Invalid or protected DOL.";
+    if (!mount_flash())
+        return "Cannot mount internal flash.";
+    struct lfs_info info;
+    const char *error = NULL;
+    if (lfs_stat(&lfs, path, &info) || info.type != LFS_TYPE_REG || lfs_remove(&lfs, path)) {
+        error = "Cannot delete this DOL.";
+    } else {
+        for (unsigned i = 0; i < KEY_COUNT; ++i) {
+            BootPath bound;
+            if (!binding(i, bound) ||
+                (!strcmp(bound, path) && lfs_remove(&lfs, boot_keys[i].config)))
+                error = "DOL deleted. Check internal hotkeys for stale assignments.";
+        }
+    }
     lfs_unmount(&lfs);
     return error;
 }

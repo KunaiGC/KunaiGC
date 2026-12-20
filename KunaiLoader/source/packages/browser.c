@@ -1,6 +1,7 @@
 #include "../ui.h"
 #include "catalog.h"
 #include "../etc/internal.h"
+#include "../etc/update.h"
 #include "../kunaigc/kunaigc.h"
 #include <gccore.h>
 #include <network.h>
@@ -153,16 +154,26 @@ static unsigned row_key(unsigned row, bool install)
 
 static unsigned first_row(unsigned pos) { return pos / UI_PAGE * UI_PAGE; }
 
-static bool pick_dol(const Storage *device, BootPath path, bool launch)
+void refresh_flash(void)
+{
+    unsigned available, total_kib;
+    if (internal_space(&available, &total_kib))
+        ui_flash(available, total_kib);
+    else
+        ui_flash(0, 0);
+}
+
+typedef enum { PICK_ASSIGN, PICK_LAUNCH, PICK_DELETE } PickAction;
+
+static bool pick_dol(const Storage *device, BootPath path, PickAction action)
 {
     static DolPage entries;
     strcpy(path, "/");
     unsigned page = 0, pos = 0;
-    int free_kib = -1;
     bool refresh = true;
     for (;;) {
         if (refresh) {
-            bool ok = device == &internal ? internal_list(path, page, &entries, &free_kib)
+            bool ok = device == &internal ? internal_list(path, page, &entries)
                                           : list_dols(device->read, path, page, &entries);
             if (!ok) {
                 message("Cannot read directory.");
@@ -172,18 +183,16 @@ static bool pick_dol(const Storage *device, BootPath path, bool launch)
             refresh = false;
         }
         char label[32];
-        if (free_kib >= 0)
-            snprintf(label, sizeof(label), "%d KiB free   Page %u", free_kib, page + 1);
-        else
-            snprintf(label, sizeof(label), "Page %u", page + 1);
-        ui_page(device->name, label);
+        snprintf(label, sizeof(label), "Page %u", page + 1);
+        ui_page(action == PICK_DELETE ? "Delete flash DOL" : device->name, label);
         for (unsigned i = 0; i < entries.count; i++)
             ui_item(i, i == pos, entries.directory[i] ? FOLDER : PLAY, entries.names[i], "");
         ui_hint(0, path);
         ui_hint(1, entries.count ? entries.names[pos] : "No DOLs or folders here.");
         ui_controls(!entries.count           ? ""
                     : entries.directory[pos] ? "Open"
-                    : launch                 ? "Launch"
+                    : action == PICK_DELETE  ? "Delete"
+                    : action == PICK_LAUNCH  ? "Launch"
                                              : "Assign",
                     "Back", "Left / Right   Page");
         u16 keys = ui_wait();
@@ -216,6 +225,56 @@ static bool pick_dol(const Storage *device, BootPath path, bool launch)
                 refresh = true;
             }
         }
+    }
+}
+
+void flash_manager(void)
+{
+    unsigned pos = 0;
+    for (;;) {
+        ui_page("Kunai Flash Manager", "LittleFS");
+        ui_item(0, pos == 0, FOLDER, "Delete a DOL", "");
+        ui_item(1, pos == 1, CHIP, "FlashUpdater", "KunaiLoader");
+        ui_hint(0, pos ? "Install this build as /KunaiLoader.dol on LittleFS."
+                       : "Browse internal flash. KunaiLoader.dol is protected.");
+        ui_controls("Open", "Back", "Up / Down   Move");
+        u16 keys = ui_wait();
+        if (keys & PAD_BUTTON_B)
+            return;
+        pos = ui_move(pos, 2, keys);
+        if (!(keys & PAD_BUTTON_A))
+            continue;
+        const char *error;
+        if (pos == 0) {
+            BootPath path;
+            if (!pick_dol(&internal, path, PICK_DELETE))
+                continue;
+            char detail[360];
+            snprintf(detail, sizeof(detail),
+                     "%s\n\nThis permanently removes the DOL and its internal hotkeys.%s", path,
+                     !strcmp(path, "/swiss.dol") ? "\nThis also clears the START slot." : "");
+            if (!confirm("Delete from Kunai Flash?", detail))
+                continue;
+            ui_busy("Deleting DOL", "Keep power on.");
+            error = internal_delete(path);
+        } else {
+            ui_busy("FlashUpdater", "Checking this build and the installed loader...");
+            error = update_loader(false);
+            if (error) {
+                message(error);
+                continue;
+            }
+            if (!confirm(
+                    "Update KunaiLoader?",
+                    "Replace /KunaiLoader.dol with the running build?\n\nThe current loader stays "
+                    "in place until verification succeeds. Keep power on throughout the update."))
+                continue;
+            error = update_loader(true);
+        }
+        refresh_flash();
+        message(error ? error
+                : pos ? "KunaiLoader updated. Restart to use the installed build."
+                      : "DOL deleted.");
     }
 }
 
@@ -263,7 +322,7 @@ static void edit_keys(const Storage *device)
         if (clear) {
             if (!map.bindings[pos][0])
                 continue;
-        } else if (!(keys & PAD_BUTTON_A) || !pick_dol(device, path, false)) {
+        } else if (!(keys & PAD_BUTTON_A) || !pick_dol(device, path, PICK_ASSIGN)) {
             continue;
         }
         char summary[320];
@@ -274,6 +333,8 @@ static void edit_keys(const Storage *device)
         ui_busy("Saving hotkey", flash ? "Keep power on." : "Keep the card inserted.");
         const char *error = flash ? internal_set_key(pos, clear ? NULL : path)
                                   : set_key(device->write, pos, clear ? NULL : path);
+        if (flash)
+            refresh_flash();
         if (error)
             message(error);
         reload = true;
@@ -291,7 +352,7 @@ static void *device_menu(bool launch)
                     i ? "" : "LittleFS");
         ui_hint(0, launch ? "Browse folders and launch a DOL once."
                    : pos  ? "Assignments are stored on the selected card."
-                          : "Internal assignments take priority over external devices.");
+                          : "Internal assignments take priority over SD and MMCE.");
         ui_controls("Open", "Back", "Left / Right   Page");
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B)
@@ -305,7 +366,7 @@ static void *device_menu(bool launch)
             continue;
         }
         BootPath path;
-        if (!pick_dol(device, path, true))
+        if (!pick_dol(device, path, PICK_LAUNCH))
             continue;
         ui_busy("Launching", path);
         void *dol = device == &internal ? internal_load(path) : load_selected(device->read, path);
@@ -440,6 +501,7 @@ static bool choose_destination(const char *name, const char *slug, const Bundle 
             } else {
                 error = "Cannot mount internal flash.";
             }
+            refresh_flash();
         } else {
             bool cancel;
             error = assign_install(&devices[pos - 2], name, slug, bundle, &cancel);

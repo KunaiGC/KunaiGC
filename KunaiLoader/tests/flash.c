@@ -6,7 +6,8 @@
 #include <string.h>
 #include <stdio.h>
 
-static unsigned char flash[32][4096];
+static unsigned char flash[448][4096];
+static int writes_until_fault = -1;
 
 static int read_block(const struct lfs_config *c, lfs_block_t b, lfs_off_t off, void *dst,
                       lfs_size_t n)
@@ -19,6 +20,10 @@ static int program(const struct lfs_config *c, lfs_block_t b, lfs_off_t off, con
                    lfs_size_t n)
 {
     (void)c;
+    if (writes_until_fault == 0)
+        return LFS_ERR_IO;
+    if (writes_until_fault > 0)
+        --writes_until_fault;
     memcpy(flash[b] + off, src, n);
     return 0;
 }
@@ -55,6 +60,48 @@ static void put(const char *path, const void *data, size_t size)
     assert(!lfs_file_close(&lfs, &f));
 }
 
+static void test_distribution(void)
+{
+    FILE *f = fopen("build/KunaiLoader.dol", "rb");
+    assert(f && !fseek(f, 0, SEEK_END));
+    size_t size = ftell(f) / 2;
+    rewind(f);
+    unsigned char *external = malloc(2 * size), *base = external + size;
+    assert(external && fread(external, size, 2, f) == 2);
+    fclose(f);
+    config.block_count = 448;
+    assert(!lfs_format(&lfs, &config) && mount_flash());
+    put("/swiss.dol", external, 2 * size);
+    assert(!lfs_unmount(&lfs));
+    unsigned char *copy = internal_load("/swiss.dol");
+    assert(copy);
+    unsigned marker = external[0xed] << 16 | external[0xee] << 8 | external[0xef];
+    assert(marker < size - 52 && memcmp(copy + marker + 16, external + marker + 16, 4));
+    assert(!memcmp(copy + marker + 16, (unsigned char[4]){0}, 4));
+    free(copy);
+    assert(!internal_delete("/swiss.dol") && mount_flash());
+    base[size - 1] ^= 1;
+    put("/KunaiLoader.dol", base, size);
+    base[size - 1] ^= 1;
+    writes_until_fault = 15;
+    assert(flash_loader(&lfs, base, size, true));
+    writes_until_fault = -1;
+    assert(!lfs_unmount(&lfs) && mount_flash());
+    lfs_file_t file;
+    assert(!lfs_file_open(&lfs, &file, "/KunaiLoader.dol", LFS_O_RDONLY));
+    assert(lfs_file_read(&lfs, &file, external, size) == (lfs_ssize_t)size);
+    assert(!lfs_file_close(&lfs, &file));
+    assert(!memcmp(external, base, size - 1) && external[size - 1] != base[size - 1]);
+    assert(!flash_loader(&lfs, base, size, true));
+    assert(!lfs_unmount(&lfs) && mount_flash());
+    assert(!lfs_file_open(&lfs, &file, "/KunaiLoader.dol", LFS_O_RDONLY));
+    assert(lfs_file_read(&lfs, &file, external, size) == (lfs_ssize_t)size);
+    assert(!memcmp(external, base, size) && !lfs_file_close(&lfs, &file));
+    assert(!lfs_unmount(&lfs));
+    free(external);
+    puts("Production DOL, internal launch guard, failed write and retry passed");
+}
+
 int main(void)
 {
     lfs_t fs;
@@ -80,10 +127,9 @@ int main(void)
     put("/apps/readme.txt", dol, sizeof(dol));
     assert(!lfs_unmount(&lfs));
     DolPage page;
-    int space;
-    assert(internal_list("/", 0, &page, &space) && space > 0 && space < 128);
+    assert(internal_list("/", 0, &page));
     assert(page.count == 2 && page.directory[0] && !strcmp(page.names[0], "apps"));
-    assert(internal_list("/apps", 0, &page, &space) && page.count == 1 &&
+    assert(internal_list("/apps", 0, &page) && page.count == 1 &&
            !strcmp(page.names[0], "test.dol"));
     assert(!internal_load("/KunaiLoader.dol") && !internal_load("/swiss.dol"));
     assert(internal_set_key(KEY_X, "/KunaiLoader.dol"));
@@ -107,5 +153,36 @@ int main(void)
     assert(!memcmp(copy, dol, sizeof(dol)) && !lfs_file_close(&lfs, &file));
     assert(!lfs_unmount(&lfs));
     assert(!internal_default(path) && !internal_boot(KEY_DEFAULT));
+    unsigned free_before, total, free_after;
+    assert(internal_space(&free_before, &total) && total == 128);
+    assert(internal_delete("/KunaiLoader.dol") && internal_delete("/apps/../KunaiLoader.dol"));
+    assert(internal_delete("/apps/readme.txt") && internal_delete("/apps"));
+    assert(!internal_delete("/apps/test.dol"));
+    assert(internal_keys(&map) && !map.bindings[KEY_DEFAULT][0]);
+    assert(internal_space(&free_after, &total) && free_after > free_before);
+    assert(mount_flash());
+    assert(flash_loader(&lfs, dol, sizeof(dol), true));
+    assert(flash_loader(&lfs, data, sizeof(data), true));
+    dol[511] = 1;
+    assert(!flash_loader(&lfs, dol, sizeof(dol), false));
+    put("/KunaiLoader.tmp", data, sizeof(data));
+    assert(flash_loader(&lfs, dol, sizeof(dol), true));
+    assert(!lfs_file_open(&lfs, &file, "/KunaiLoader.dol", LFS_O_RDONLY));
+    assert(lfs_file_read(&lfs, &file, copy, sizeof(copy)) == sizeof(dol));
+    assert(copy[511] == 0 && !lfs_file_close(&lfs, &file));
+    put("/KunaiLoader.tmp", dol, 256);
+    assert(!lfs_unmount(&lfs) && mount_flash());
+    assert(!flash_loader(&lfs, dol, sizeof(dol), false));
+    assert(!flash_loader(&lfs, dol, sizeof(dol), true));
+    assert(flash_loader(&lfs, dol, sizeof(dol), false));
+    assert(!lfs_file_open(&lfs, &file, "/KunaiLoader.dol", LFS_O_RDONLY));
+    assert(lfs_file_read(&lfs, &file, copy, sizeof(copy)) == sizeof(dol));
+    assert(!memcmp(copy, dol, sizeof(dol)) && !lfs_file_close(&lfs, &file));
+    memcpy(copy + sizeof(dol), dol, sizeof(dol));
+    put("/KunaiLoader.dol", copy, 2 * sizeof(dol));
+    assert(flash_loader(&lfs, dol, sizeof(dol), true));
+    assert(!lfs_unmount(&lfs));
+    test_distribution();
+    puts("Flash capacity, deletion, hotkey cleanup and staged loader update passed");
     puts("LittleFS START, browsing, free space, loader protection and hotkeys passed");
 }
