@@ -40,7 +40,7 @@ static void hardware_menu(void)
         for (unsigned i = 0; i < 4; i++)
             ui_item(i, pos == i, CHIP, names[i], "");
         ui_hint(0, status);
-        ui_controls("Apply", "Back", "Up / Down   Move");
+        ui_controls("Apply", "Back", NAV_MOVE);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B) {
             if (passthrough)
@@ -213,7 +213,7 @@ int main(void)
         refresh_flash();
         ui_message("No bootable DOL found",
                    "Check your card or boot assignment.\nDefault path  /KUNAIGC/ipl.dol");
-        ui_controls("Retry", "", "Z   Menu");
+        ui_controls("Retry", "", NAV_MENU);
         u16 keys;
         do {
             keys = ui_wait();

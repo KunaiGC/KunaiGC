@@ -52,6 +52,14 @@ int main(int argc, char **argv)
         assert(frame[68 * STRIDE + 2 * (METER_X + 6)] == mint.y);
         assert(frame[68 * STRIDE + 2 * (METER_X + 150)] != mint.y);
         assert(ready && ui_wait() == 8 && ui_held() == 4);
+        // Only the requested D-pad arms should carry bright arrowheads.
+        for (Icon icon = DP_LEFT; icon <= DP_VERTICAL; ++icon) {
+            const u8(*sprite)[32][4] = art.buttons[icon - BTN_A];
+            assert((sprite[15][6][0] > 200) == (icon == DP_LEFT || icon == DP_HORIZONTAL));
+            assert((sprite[15][25][0] > 200) == (icon == DP_RIGHT || icon == DP_HORIZONTAL));
+            assert((sprite[6][16][0] > 200) == (icon == DP_UP || icon == DP_VERTICAL));
+            assert((sprite[25][16][0] > 200) == (icon == DP_DOWN || icon == DP_VERTICAL));
+        }
         assert(front == __xfb_back && swaps == 1);
         ui_present();
         assert(swaps == 1);
@@ -78,12 +86,12 @@ int main(int argc, char **argv)
             ui_item(i, i == 0, DOWNLOAD, names[i], sizes[i]);
         ui_hint(0, names[0]);
         ui_hint(1, "Release v1.13.0");
-        ui_controls("Download", "Back", "Left / Right   Page");
+        ui_controls("Download", "Back", NAV_PAGE);
         ui_present();
         assert(front == __xfb && swaps == 2);
         if (capture && h == 480)
             dump("build/gui-depot.yuv");
-        ui_progress("Downloading", 100, "B  Cancel");
+        ui_progress("Downloading", 100, NULL);
         assert(front == __xfb_back && swaps == 3);
         char path[192];
         memset(path, 'W', sizeof(path) - 1);
@@ -92,10 +100,10 @@ int main(int argc, char **argv)
         for (unsigned i = 0; i < 9; i++)
             ui_item(i, true, CARD, path, path);
         ui_hint(0, path);
-        ui_controls("Install", "Back", "Left / Right   Page");
+        ui_controls("Install", "Back", NAV_PAGE);
         ui_present();
         ui_message("Install package?", path);
-        ui_controls("Confirm", "Cancel", "");
+        ui_controls("START   Confirm", "Cancel", NAV_CONFIRM);
         ui_present();
     }
     puts("480/576-line rendering, buffer swaps, pagination and controller tests passed");

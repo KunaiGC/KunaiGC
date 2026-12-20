@@ -18,7 +18,7 @@
 static void message(const char *text)
 {
     ui_message("KunaiLoader", text);
-    ui_controls("", "Back", "");
+    ui_controls("", "Back", NAV_NONE);
     while (!(ui_wait() & PAD_BUTTON_B)) {
     }
 }
@@ -30,7 +30,7 @@ static bool progress(size_t bytes)
 {
     int next = bytes * 100 / total;
     if (next != percent) {
-        ui_progress("Downloading", next, "B  Cancel");
+        ui_progress("Downloading", next, NULL);
         percent = next;
     }
     return !(ui_held() & PAD_BUTTON_B);
@@ -138,7 +138,7 @@ const char *boot_preview(BootPath app)
 static bool confirm(const char *title, const char *detail)
 {
     ui_message(title, detail);
-    ui_controls("Confirm", "Cancel", "");
+    ui_controls("START   Confirm", "Cancel", NAV_CONFIRM);
     u16 keys;
     do {
         keys = ui_wait();
@@ -194,7 +194,7 @@ static bool pick_dol(const Storage *device, BootPath path, PickAction action)
                     : action == PICK_DELETE  ? "Delete"
                     : action == PICK_LAUNCH  ? "Launch"
                                              : "Assign",
-                    "Back", "Left / Right   Page");
+                    "Back", NAV_PAGE);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B) {
             if (!strcmp(path, "/"))
@@ -237,7 +237,7 @@ void flash_manager(void)
         ui_item(1, pos == 1, CHIP, "FlashUpdater", "KunaiLoader");
         ui_hint(0, pos ? "Install this build as /KunaiLoader.dol on LittleFS."
                        : "Browse internal flash. KunaiLoader.dol is protected.");
-        ui_controls("Open", "Back", "Up / Down   Move");
+        ui_controls("Open", "Back", NAV_MOVE);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B)
             return;
@@ -291,7 +291,16 @@ static void show_keys(const KeyMap *map, unsigned pos, bool install)
         const char *target = map->bindings[i][0] ? filename(map->bindings[i])
                              : map->legacy[i]    ? filename(boot_keys[i].fallback)
                                                  : "Unassigned";
-        ui_item(row - first, pos == row, NO_ICON, boot_keys[i].label, target);
+        static const Icon icons[KEY_COUNT] = {
+            [KEY_DEFAULT] = PLAY, [KEY_A] = BTN_A,      [KEY_B] = BTN_B,        [KEY_X] = BTN_X,
+            [KEY_Y] = BTN_Y,      [KEY_LEFT] = DP_LEFT, [KEY_RIGHT] = DP_RIGHT, [KEY_UP] = DP_UP};
+        char label[32];
+        snprintf(label, sizeof(label), "%s%s",
+                 i == KEY_DEFAULT ? ""
+                 : i <= KEY_Y     ? "Button "
+                                  : "D-pad ",
+                 boot_keys[i].label);
+        ui_item(row - first, pos == row, icons[i], label, target);
     }
 }
 
@@ -311,8 +320,8 @@ static void edit_keys(const Storage *device)
         show_keys(&map, pos, false);
         const char *fallback = flash ? "Use external boot order" : boot_keys[pos].fallback;
         ui_hint(0, map.bindings[pos][0] ? map.bindings[pos] : fallback);
-        ui_hint(1, "X   Restore original lookup");
-        ui_controls("Choose DOL", "Back", "Left / Right   Page");
+        ui_options("Restore original lookup", "", "");
+        ui_controls("Choose DOL", "Back", NAV_PAGE);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B)
             return;
@@ -353,7 +362,7 @@ static void *device_menu(bool launch)
         ui_hint(0, launch ? "Browse folders and launch a DOL once."
                    : pos  ? "Assignments are stored on the selected card."
                           : "Internal assignments take priority over SD and MMCE.");
-        ui_controls("Open", "Back", "Left / Right   Page");
+        ui_controls("Open", "Back", NAV_PAGE);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B)
             return NULL;
@@ -402,12 +411,10 @@ static const char *assign_install(const Storage *device, const char *name, const
         ui_page("Assign hotkey", device->name);
         show_keys(&map, pos, true);
         ui_hint(0, target);
-        char options[120];
-        snprintf(options, sizeof(options), "%s%s%s", *original ? "X  Change path    " : "",
-                 bundle->count > 1 ? (dol_only ? "Y  DOL only    " : "Y  Full package    ") : "",
-                 device->read != device->write ? "Exclusive MMCE write" : "");
-        ui_hint(1, options);
-        ui_controls("Install", "Back", "Left / Right   Page");
+        ui_options(*original ? "Change path" : "",
+                   bundle->count > 1 ? (dol_only ? "DOL only" : "Full package") : "",
+                   device->read != device->write ? "Exclusive MMCE write" : "");
+        ui_controls("Install", "Back", NAV_PAGE);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B) {
             *cancel = true;
@@ -448,7 +455,7 @@ static void companions(const Bundle *bundle)
         snprintf(page, sizeof(page), "%u / %u", index + 1, count);
         ui_message("Companion files", bundle->files[index + 1].path);
         ui_hint(1, page);
-        ui_controls("", "Back", "Up / Down   File");
+        ui_controls("", "Back", NAV_FILE);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B)
             return;
@@ -468,16 +475,22 @@ static bool choose_destination(const char *name, const char *slug, const Bundle 
             const char *label = !i       ? "Launch from RAM"
                                 : i == 1 ? "Internal Flash (LittleFS)"
                                          : devices[i - 2].name;
-            ui_item(i - first, i == pos, i ? CARD : PLAY, label, i == 1 ? "START   swiss.dol" : "");
+            ui_item(i - first, i == pos,
+                    i == 1 ? BTN_START
+                    : i    ? CARD
+                           : PLAY,
+                    label, i == 1 ? "START   swiss.dol" : "");
         }
         char info[96];
         snprintf(info, sizeof(info), "Verified   %s", name);
         ui_hint(0, info);
-        snprintf(info, sizeof(info),
-                 "X   View %u companion file(s). RAM and START use the DOL only.",
-                 (unsigned)bundle->count - 1);
-        ui_hint(1, bundle->count > 1 ? info : "Existing files are kept.");
-        ui_controls("Choose", "Discard", "Left / Right   Page");
+        if (bundle->count > 1) {
+            snprintf(info, sizeof(info), "View %u companion file(s)", (unsigned)bundle->count - 1);
+            ui_options(info, "", "RAM and START use the DOL only.");
+        } else {
+            ui_hint(1, "Existing files are kept.");
+        }
+        ui_controls("Choose", "Discard", NAV_PAGE);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B)
             return false;
@@ -513,7 +526,7 @@ static bool choose_destination(const char *name, const char *slug, const Bundle 
             continue;
         }
         ui_message("Package saved", name);
-        ui_controls("Launch now", "Packages", "");
+        ui_controls("Launch now", "Packages", NAV_NONE);
         do {
             keys = ui_wait();
         } while (!(keys & (PAD_BUTTON_A | PAD_BUTTON_B)));
@@ -577,7 +590,7 @@ static void *browse(bool depot)
             ui_hint(0, list[cursor]->name);
             ui_hint(1, release);
         }
-        ui_controls("Download", "Back", "Left / Right   Page");
+        ui_controls("Download", "Back", NAV_PAGE);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B)
             return NULL;
@@ -625,7 +638,7 @@ void *package_browser(void)
         ui_page("Download packages", "Package source");
         ui_item(0, depot, DOWNLOAD, "Dolphin Depot", "");
         ui_item(1, !depot, NETWORK, "Signed catalog", CATALOG_HOST);
-        ui_controls("Open", "Back", "Up / Down   Move");
+        ui_controls("Open", "Back", NAV_MOVE);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B)
             return NULL;

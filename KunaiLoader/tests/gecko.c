@@ -43,7 +43,12 @@ void *allocate_dol(uint64_t size)
     return malloc(size);
 }
 void refresh_flash(void) {}
-void ui_busy(const char *title, const char *message)
+void ui_present(void) {}
+void ui_controls(const char *accept, const char *cancel, Navigation nav)
+{
+    assert(!*accept && !*cancel && nav == NAV_MENU);
+}
+void ui_message(const char *title, const char *message)
 {
     (void)title;
     (void)message;

@@ -38,6 +38,90 @@ function yuv(ctx,x,y,w,h) {
   }
   return out;
 }
+// Controller sprites follow the order after NO_ICON in ui.h. Store Y, Cb,
+// Cr and alpha per pixel so the same sprite works on a highlighted row.
+function buttons() {
+  const c = createCanvas(32,32).getContext('2d');
+  const sprites = [];
+  function save() {
+    const pixels = c.getImageData(0,0,32,32).data;
+    const out = Buffer.alloc(pixels.length);
+    for(let i=0;i<out.length;i+=4) {
+      const [r,g,b,a] = pixels.subarray(i,i+4);
+      out[i] = Math.round(16+.257*r+.504*g+.098*b);
+      out[i+1] = Math.round(128-.148*r-.291*g+.439*b);
+      out[i+2] = Math.round(128+.439*r-.368*g-.071*b);
+      out[i+3] = a;
+    }
+    sprites.push(out);
+    c.clearRect(0,0,32,32);
+  }
+  function cap(path, light, face, edge) {
+    c.save();
+    c.lineJoin = 'round';
+    c.translate(0,1.5);
+    c.lineWidth = 3;
+    c.strokeStyle = '#100f24';
+    c.stroke(path);
+    c.fillStyle = edge;
+    c.fill(path);
+    c.translate(0,-1.5);
+    c.lineWidth = 2;
+    c.strokeStyle = '#17172d';
+    c.stroke(path);
+    const gradient = c.createLinearGradient(12,2,18,29);
+    gradient.addColorStop(0,light);
+    gradient.addColorStop(.6,face);
+    gradient.addColorStop(1,edge);
+    c.fillStyle = gradient;
+    c.fill(path);
+    c.clip(path);
+    c.translate(0,1);
+    c.strokeStyle = '#ffffff88';
+    c.lineWidth = 1;
+    c.stroke(path);
+    c.restore();
+  }
+  const silver = ['#fcfcff','#c6cad9','#858da7'];
+  for(const key of ['A','B','X','Y','Z','START']) {
+    const p = new Path2D();
+    if(key==='A' || key==='B' || key==='START') {
+      p.arc(16,15,key==='A'?13.5:key==='B'?11.5:9,0,Math.PI*2);
+      cap(p,...(key==='A'?['#88ffe3','#34d8a4','#0b936f']:
+                key==='B'?['#ffb8ac','#ff565e','#b92148']:silver));
+    } else if(key==='Z') {
+      cap(new Path2D('M3 9Q3 6 7 6H21Q29 6 30 14V20Q30 24 26 24H6Q2 24 2 20Z'),
+          '#c0aaff','#8972f6','#563dc2');
+    } else {
+      cap(new Path2D(key==='X'?
+        'M18 2C27 3 30 19 24 26C19 32 9 29 9 23C10 17 10 14 8 10C6 4 12 1 18 2Z':
+        'M3 14C6 5 23 3 28 11C33 18 27 25 21 24C16 22 13 22 9 24C3 26 0 20 3 14Z'),...silver);
+    }
+    c.fillStyle = key==='Z'?'#ffffff':'#14152a';
+    if(key==='START') {
+      c.fill(new Path2D('M14 10L21 15L14 20Z'));
+    } else {
+      c.font='bold 16px Kunai';
+      c.fillText(key, (key==='X'?17:16)-c.measureText(key).width/2,20.5);
+    }
+    save();
+  }
+  const cross = new Path2D('M10 2H22V9H30V21H22V29H10V21H2V9H10Z');
+  for(const active of [[3],[1],[0],[2],[3,1],[0,2]]) {
+    cap(cross,'#858799','#51556c','#303244');
+    for(let i=0;i<4;i++) {
+      c.save();
+      c.translate(16,15.5);
+      c.rotate(i*Math.PI/2);
+      c.fillStyle = active.includes(i)?'#ffffff':'#282938';
+      c.fill(new Path2D('M0 -12L4 -6H-4Z'));
+      c.restore();
+    }
+    save();
+  }
+  return sprites;
+}
+
 async function pack() {
   const font = require.resolve('@fontsource/lato/latin-700.css').replace('latin-700.css','files/lato-latin-700-normal.woff');
   if(!GlobalFonts.registerFromPath(font,'Kunai')) throw Error('Missing Lato');
@@ -73,6 +157,7 @@ async function pack() {
     mask.save(); mask.translate(0,2); mask.stroke(new Path2D(path)); mask.restore();
     blocks.push(alpha());
   }
+  blocks.push(...buttons());
   fs.writeFileSync('assets/gui.bin',deflateSync(Buffer.concat(blocks),{level:9}));
 }
 pack().catch(e=>{console.error(e);process.exitCode=1});

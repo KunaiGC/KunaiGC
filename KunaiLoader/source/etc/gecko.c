@@ -77,7 +77,9 @@ void *gecko_boot(u16 *buttons)
             break;
         if (!shown) {
             refresh_flash();
-            ui_busy("USB Gecko", "Waiting for an upload...\nZ   Open menu");
+            ui_message("USB Gecko", "Waiting for an upload...");
+            ui_controls("", "", NAV_MENU);
+            ui_present();
             shown = true;
         }
         VIDEO_WaitVSync();

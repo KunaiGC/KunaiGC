@@ -122,7 +122,22 @@ const char *update_loader(bool install)
     updates += install;
     return NULL;
 }
-int main(void)
+static void capture_keys(unsigned pos, const char *file)
+{
+    KeyMap map = {0};
+    strcpy(map.bindings[KEY_LEFT], "/apps/swiss/boot.dol");
+    ui_page("Assign hotkey", "MMCE A");
+    show_keys(&map, pos, true);
+    ui_hint(0, "/KUNAIGC/apps/swiss.dol");
+    ui_options("Change path", "Full package", "Exclusive MMCE write");
+    ui_controls("Install", "Back", NAV_PAGE);
+    ui_present();
+    FILE *f = fopen(file, "wb");
+    assert(f && fwrite(front, 1, 480 * STRIDE, f) == 480 * STRIDE);
+    fclose(f);
+}
+
+int main(int argc, char **argv)
 {
     GXRModeObj mode = {640, 480};
     ui_init(&mode);
@@ -139,6 +154,10 @@ int main(void)
         (u16[]){PAD_BUTTON_DOWN, PAD_BUTTON_A, PAD_BUTTON_START, PAD_BUTTON_B, PAD_BUTTON_B, 0};
     flash_manager();
     assert(updates == 1 && !*script);
+    if (argc == 2 && !strcmp(argv[1], "--capture")) {
+        capture_keys(2, "build/gui-buttons.yuv");
+        capture_keys(6, "build/gui-directions.yuv");
+    }
     BootPath app;
     assert(!strcmp(boot_preview(app), "MMCE B") && !strcmp(app, "Swiss"));
     script = (u16[]){PAD_BUTTON_A, PAD_BUTTON_A, 0};

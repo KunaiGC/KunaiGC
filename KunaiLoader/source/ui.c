@@ -36,6 +36,7 @@ static struct {
     u8 background[HEIGHT * STRIDE], console[SIDE * SIDE * 2];
     Glyph font[3][95];
     u8 icons[NO_ICON][MASK];
+    u8 buttons[ICON_COUNT - BTN_A][32][32][4];
 } art;
 static u8 frame[HEIGHT * STRIDE] __attribute__((aligned(32)));
 typedef enum { SMALL, BODY, TITLE } Font;
@@ -176,6 +177,30 @@ static void begin(void)
     }
 }
 
+// XFB pairs share chroma. Blend each pair once, weighting each pixel by
+// its own alpha to keep the circular edges clean against either row color.
+static void controller(int x, int cy, Icon icon)
+{
+    x &= ~1;
+    if (icon < BTN_A || icon >= ICON_COUNT || x < 0 || x + 32 > WIDTH || cy < 16 ||
+        cy + 16 > HEIGHT)
+        return;
+    for (int j = 0; j < 32; ++j) {
+        u8 *dst = frame + (cy - 16 + j) * STRIDE + x * 2;
+        for (int i = 0; i < 32; i += 2, dst += 4) {
+            const u8 *a = art.buttons[icon - BTN_A][j][i];
+            const u8 *b = art.buttons[icon - BTN_A][j][i + 1];
+            int rest = 510 - a[3] - b[3];
+            if (rest == 510)
+                continue;
+            dst[0] = mix(dst[0], a[0], a[3]);
+            dst[2] = mix(dst[2], b[0], b[3]);
+            for (int k = 1; k <= 2; ++k)
+                dst[2 * k - 1] = (dst[2 * k - 1] * rest + a[k] * a[3] + b[k] * b[3] + 255) / 510;
+        }
+    }
+}
+
 static void item(int x, int y, int w, int h, bool selected, Icon icon, const char *name,
                  const char *detail)
 {
@@ -185,7 +210,10 @@ static void item(int x, int y, int w, int h, bool selected, Icon icon, const cha
         box(x, y, w, h, 7, mint);
     }
     int left = x + 14, right = x + w - 14, cy = y + h / 2;
-    if (icon != NO_ICON) {
+    if (icon > NO_ICON) {
+        controller(left - 4, cy, icon);
+        left += 38;
+    } else if (icon != NO_ICON) {
         stamp(left, cy, art.icons[icon], selected ? dark : lilac);
         left += 34;
     }
@@ -224,27 +252,42 @@ void ui_hint(unsigned line, const char *s)
         text(40, 368 + line * 21, 560, SMALL, muted, s);
 }
 
-static int button(int x, const char *key, const char *action, Color color)
+static int prompt(int x, int cy, Icon icon, const char *label)
 {
-    int w = strlen(key) == 1 ? 24 : 58;
-    box(x, 419, w, 24, 12, color);
-    center(x + w / 2, 431, w, SMALL, dark, key);
-    text(x + w + 7, 431, 164, SMALL, white, action);
-    return (x + w + 30 + width(SMALL, action) + 1) & ~1;
+    controller(x, cy, icon);
+    text(x + 37, cy, 600 - x - 37, SMALL, white, label);
+    return x + 56 + width(SMALL, label);
 }
 
-void ui_controls(const char *accept, const char *cancel, const char *extra)
+void ui_options(const char *x, const char *y, const char *note)
+{
+    int left = 40;
+    if (*x)
+        left = prompt(left, 390, BTN_X, x);
+    if (*y)
+        left = prompt(left, 390, BTN_Y, y);
+    if (*note)
+        text(left, 390, 600 - left, SMALL, muted, note);
+}
+
+void ui_controls(const char *accept, const char *cancel, Navigation nav)
 {
     int x = 40;
-    if (*accept) {
-        bool confirm = !strcmp(accept, "Confirm");
-        x = button(x, confirm ? "START" : "A", accept, mint);
-    }
+    if (*accept)
+        x = prompt(x, 432, nav == NAV_CONFIRM ? BTN_START : BTN_A, accept);
     if (*cancel)
-        x = button(x, "B", cancel, pink);
-    if (*extra) {
-        int n = width(SMALL, extra);
-        text(600 - n > x ? 600 - n : x, 431, 600 - x, SMALL, muted, extra);
+        prompt(x, 432, BTN_B, cancel);
+    if (nav == NAV_MOVE || nav == NAV_FILE || nav == NAV_PAGE) {
+        const char *action = nav == NAV_FILE ? "File" : "Move";
+        int right = 600;
+        if (nav == NAV_PAGE) {
+            int page = right - 37 - width(SMALL, "Page");
+            prompt(page, 432, DP_HORIZONTAL, "Page");
+            right = page - 18;
+        }
+        prompt(right - 37 - width(SMALL, action), 432, DP_VERTICAL, action);
+    } else if (nav == NAV_MENU) {
+        prompt(600 - 37 - width(SMALL, "Menu"), 432, BTN_Z, "Menu");
     }
 }
 
@@ -262,7 +305,7 @@ void ui_home(unsigned cursor, const char *app, const char *device)
     center(464, 329, 246, SMALL, lilac, "D E F A U L T   B O O T");
     center(464, 354, 246, TITLE, white, app);
     center(464, 380, 246, SMALL, muted, device);
-    ui_controls("Open", "Boot", "Up / Down   Move");
+    ui_controls("Open", "Boot", NAV_MOVE);
 }
 
 void ui_message(const char *title, const char *message)
@@ -303,7 +346,10 @@ void ui_progress(const char *label, unsigned percent, const char *hint)
     int w = (percent * 560 / 100) & ~1;
     if (w)
         box(40, 219, w, 16, w < 12 ? 0 : 6, mint);
-    text(40, 267, 560, BODY, white, hint);
+    if (hint)
+        text(40, 267, 560, BODY, white, hint);
+    else
+        ui_controls("", "Cancel", NAV_NONE);
     ui_present();
 }
 

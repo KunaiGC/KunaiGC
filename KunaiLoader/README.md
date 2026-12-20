@@ -30,7 +30,8 @@ If no valid payload is found, press A to retry or Z to open the menu.
 ### GUI v2
 
 Hold Z to open the graphical menu. Up/Down moves the highlight, A opens the
-selection and B goes back. Left/Right moves by five entries on paged lists.
+selection and B goes back. The white arrows on each D-pad icon show the
+active directions. Left/Right moves by five entries on paged lists.
 B on the home screen resumes normal boot. The default preview shows the
 first valid internal default or card DOL in boot order, excluding USB and the internal START slot.
 The network indicator reflects the current IP configuration. Opening the
@@ -213,7 +214,7 @@ signature. Existing loaders can fetch the new entries without a rebuild.
 ## GUI assets
 
 The normal build uses the checked-in `assets/gui.bin`. It includes the
-background, console, icon masks and proportional glyphs. To regenerate it
+background, console, controller sprites, icon masks and proportional glyphs. To regenerate it
 from the repository root's KunaiLoader directory, run:
 
 ```sh
