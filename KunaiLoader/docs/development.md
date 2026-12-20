@@ -1,0 +1,134 @@
+[← KunaiLoader](../README.md)
+
+# Building and maintaining KunaiLoader
+
+## Build and test
+
+Run all commands from the [KunaiLoader directory](../).
+
+Install Python 3, devkitPPC, MMCE-capable libogc2 and the Jansson, zlib,
+xxHash and libsodium PPC portlibs. Run `make` to produce both
+`build/KunaiLoader.dol` and `build/KunaiLoader.flash.dol`.
+Legacy packaging targets require additional tools or ROM inputs.
+
+The tested Linux container includes the cross compiler and native C compiler.
+Run the following command with Docker.
+
+```sh
+docker run --rm -v "$PWD:/src" -w /src \
+  ghcr.io/extremscorner/libogc2@sha256:81dd56273bbc42aa791d4b379dcb499ec4d14bc80906cd2378876cf8c64355e4 \
+  sh -c 'make clean && make -j4 && make test'
+```
+
+`make test` exercises FatFs, simulated EXI, exclusive MMCE, hotkey changes, SD devices and LittleFS
+on simulated flash. It checks 480/576-line rendering, framebuffer swaps,
+controller input, failed EXI transactions and flash busy timeouts.
+With a configured catalog, `make test-packages` runs
+a loopback HTTP server and checks every listed DOL plus failure cases.
+`make test-depot` uses the real API and CDN, downloads the pinned Swiss and
+Cubiboot New UI releases and verifies both files per archive on simulated
+FAT16 media. It also checks conflicting and identical companion files.
+The online test requires those versions to be current. In the disposable
+container above, run `apt-get install -y libsodium23 zlib1g-dev` before
+the two network tests.
+
+On hardware, check cold boot from both slots, a shortcut, fallback to SD2SP2 with the file
+missing, and memory card availability in a payload that keeps shared mode.
+
+## Refresh Dolphin Depot
+
+The loader requests the live [public catalog](https://api.dolphindepot.org/apps?select=slug,name&is_published=eq.true&order=name.asc)
+and shows current releases matching SHA-256 hashes in [releases.h](../source/packages/releases.h).
+The console uses HTTP. Titles, download paths, sizes and trusted hashes come
+from the build. Network traffic is visible, and a server can hide releases
+or replay previously pinned metadata. KunaiLoader checks the entire ZIP
+against its pinned hash before extraction and verifies file CRCs and DOL bounds.
+
+To accept new versions or refresh the API and CDN IPv4 addresses, run
+`python3 tools/depot.py` with curl installed, review the generated changes
+and rebuild. This refresh uses HTTPS. A release whose hash has changed
+will disappear until refreshed. The optional signed catalog updates independently.
+
+Supported archives use stored or deflated files in a single ZIP without
+an archive comment. The loader accepts up to 128 files, 14 MiB compressed
+and 16 MiB combined compressed and expanded, subject to available memory.
+The boot DOL must be `apps/<slug>/default.dol`, `ipl.dol`, `default.dol` or
+`boot.dol`. Unsupported layouts and oversized expansions fail before saving.
+Listing a package does not guarantee that it fits.
+
+## Optional signed catalog
+
+Run the generator with Python 3 and OpenSSL 3 or newer before building.
+Use trusted DOLs. Here is an example for sibling checkouts on a LAN.
+
+```sh
+python3 tools/catalog.py http://192.168.1.20:8080/ \
+  "Swiss r1975=../../swiss_kunai/dist/DOL/swiss_r1975.dol" \
+  "CubiBoot New UI=../../cubiboot-new-ui/cubeboot/cubeboot.dol"
+```
+
+Replace the example address with the web server's address. The URL can
+include a hostname, port and subdirectory. The generator resolves the IPv4
+address at build time and retains the HTTP Host header for virtual hosting.
+Rebuild after changing the address, URL or signing key. Without this configuration
+the loader opens Dolphin Depot directly.
+
+Serve **only** `.catalog/public/` at the configured URL. For a LAN test
+with a root URL, run this from KunaiLoader on the server machine, substituting
+its own LAN address and port.
+
+```sh
+python3 -m http.server 8080 --bind 192.168.1.20 --directory .catalog/public
+```
+
+For another web host, copy the public files into its static directory.
+Use HTTP 200 responses with Content-Length and no compression, redirects
+or chunked encoding. The client uses plain HTTP. It verifies the Ed25519
+signature in `index.sig` against the exact bytes of `index.json` before
+parsing, then checks each DOL's SHA-256, size and section bounds.
+Traffic remains visible and a previously signed catalog can be replayed.
+
+Keep `.catalog/signing.pem` private and backed up. The generated header
+contains the public key and endpoint. The entire `.catalog/` directory is
+ignored by Git. To update the index, rerun the generator with the complete
+list (up to 24 packages, 16 MiB each, subject to available memory) and the
+same endpoint and key. Upload the hash-named DOLs before the index and
+signature. Existing loaders can fetch the new entries without a rebuild.
+
+## Reproduce the screenshots
+
+After `make test`, run the three host binaries in the same Linux environment.
+They render the actual menu with simulated devices and example data.
+
+```sh
+build/test-ui --capture
+build/test-browser --capture
+build/test-system-ui --capture
+```
+
+With FFmpeg installed, convert the 640 × 480 framebuffers from the loader directory.
+
+```sh
+for screen in home depot buttons ipl sram; do
+  ffmpeg -y -f rawvideo -pix_fmt yuyv422 -s 640x480 \
+    -i "build/gui-$screen.yuv" -frames:v 1 "docs/images/$screen.png"
+done
+```
+
+## GUI assets
+
+The normal build uses the checked-in `assets/gui.bin`. It includes the
+background, console, controller sprites, icon masks and proportional glyphs.
+Run these commands only when regenerating the assets.
+
+```sh
+npm install --no-save --package-lock=false @napi-rs/canvas@1.2.1 @fontsource/lato@5.3.1
+node tools/gui.cjs
+```
+
+The header and lid use the original `source/gfx/kunai_logo.h` bitmap.
+The console image is adapted from [Gamecube-console.png](https://commons.wikimedia.org/wiki/File:Gamecube-console.png)
+by Evan-Amos and Alphathon. The controller, cable and card were removed,
+the image resized and the Kunai jewel added during packing. The photo and
+its adaptations are [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+The Lato glyphs are distributed under the [SIL Open Font License](../assets/Lato-LICENSE.txt).

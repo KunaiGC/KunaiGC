@@ -1,0 +1,97 @@
+[← KunaiLoader](../README.md)
+
+# System tools
+
+Hold **Z** at startup and open **System Tools**. Choose **IPL Manager** for
+the console ROM and boot images, or **SRAM Manager** for console settings.
+
+| IPL Manager | SRAM Manager |
+| :---: | :---: |
+| ![IPL Manager with Kunai Flash selected as the default](images/ipl.png) | ![SRAM editor showing language, sound, video and screen position](images/sram.png) |
+
+## Inspect or back up the original IPL
+
+KunaiLoader reads the original 2 MiB ROM twice in blocks and compares
+the reads. Inspect shows CRC32, SHA-256 and the revision when recognized.
+Backup saves the original ROM bytes without decryption. Press B to cancel
+during the read. The loader never writes to the original IPL ROM.
+
+## Try an IPL from RAM
+
+> [!WARNING]
+> Back up SRAM first. A running IPL can change settings, and a different TV
+> standard can leave the display blank. Hold **Z** at startup to reopen the menu.
+
+**Boot plain IPL once** is experimental. Select a plain 2 MiB `.bin`
+image from SD or MMCE. The loader recognizes retail BS2 revisions by
+length and XXH3, selects the corresponding video standard and uses its
+low-memory DOL relocator to start BS2 from RAM after START confirmation.
+The confirmation screen shows the revision, region family, source, CRC32
+and SHA-256 of the entire file. NTSC revisions are shared by the USA and
+Japan. The loader checks the boot code against known revisions and validates
+its memory layout before confirmation. The full-file digest lets you compare
+the selected image with your own trusted copy. Press B to cancel.
+
+Supported revisions are NTSC 1.0, 1.1 and both 1.2 variants, PAL 1.0 and
+1.2, and MPAL 1.1. A raw encrypted backup cannot be used directly.
+The loader does not change the NTSC-U/J hardware region or patch disc
+checks.
+
+## Set a default IPL
+
+Test the image with **Boot plain IPL once** first. Then choose **Set default IPL**,
+choose storage if prompted, select the source file and press **START**.
+
+- **Keep on SD / MMCE** saves the device, path and SHA-256 digest on
+  LittleFS. On 2 MiB chips the manager goes directly to card selection.
+- **Install to Kunai Flash** is available on 4, 8 and 16 MiB chips. It
+  stores the full image with its settings in `/KUNAIGC/ipl-v1.cfg` and
+  boots without a card. Installation needs room for a new copy plus
+  filesystem overhead while the previous default remains in place.
+  KunaiLoader reads back and compares the staged file before replacing
+  the default. Keep power on throughout the write and verification.
+
+KunaiLoader checks the full image digest and BS2 revision at each boot.
+If verification fails or the source is missing, normal DOL boot applies.
+USB Gecko, START and button assignments still take priority. Hold Z to
+return to the menu. **Clear default IPL** removes the setting and any
+installed copy. Switching to a card also removes the installed copy.
+The source file, original console ROM and DOL assignments are preserved.
+
+## Edit or restore SRAM
+
+> [!CAUTION]
+> **Restore SRAM** replaces all 64 bytes, including memory card and wireless
+> IDs. Use a trusted backup. To change one setting, choose **Edit settings**.
+
+**Backup SRAM** saves a 64-byte file. In the editor, use Up/Down to
+select language, sound, progressive scan, PAL60 or horizontal position.
+Left/Right changes the value, B discards it and X opens the backup and
+save flow. The editor preserves device IDs.
+
+For a restore, select a 64-byte `.bin` file. Keep the original filename for
+full CRC verification. Other names receive only the settings checksum and
+range checks.
+
+Before either write, START confirms the operation. KunaiLoader saves and
+verifies the old SRAM on the selected card, checks that the console SRAM
+has not changed and reads back the new values from hardware. A failed
+verification after writing requires checking SRAM before continuing.
+
+## Backup files
+
+KunaiLoader saves `sram-XXXXXXXX.bin` and `ipl-XXXXXXXX.bin` under
+`/KUNAIGC/Backups/`. The eight digits encode the CRC32. Identical
+backups are reused. Conflicting files are kept. MMCE writes temporarily
+request exclusive access.
+
+## System information and hardware
+
+**System Information** shows the console type code, current video mode,
+flash JEDEC ID, RTC, SRAM clock bias, settings status and EXI device IDs.
+
+**Kunai Hardware** controls activation and passthrough. Passthrough reserves
+EXI channel 0 until you leave the screen.
+
+The ROM revision identifiers come from [Dolphin](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/Core/Boot/Boot.cpp)
+and the BS2 identifiers from [Swiss](https://github.com/emukidid/swiss-gc/blob/master/cube/swiss/source/nkit.c).
