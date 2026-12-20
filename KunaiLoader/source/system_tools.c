@@ -14,7 +14,7 @@
 #include <zlib.h>
 
 extern u32 __SYS_GetRTC(u32 *ticks);
-static const char *video_names[] = {"NTSC", "PAL", "MPAL"};
+static const char *const ipl_regions[] = {"USA / Japan", "Europe / Australia", "Brazil"};
 
 static int choose(const char *title, const char *const *items, unsigned count, const char *hint)
 {
@@ -174,6 +174,12 @@ static void sram_menu(void)
     }
 }
 
+static void format_sha256(char hash[65], const uint8_t digest[32])
+{
+    for (unsigned i = 0; i < 32; ++i)
+        snprintf(hash + 2 * i, 3, "%02x", digest[i]);
+}
+
 static void inspect_rom(bool dump)
 {
     const Storage *card = dump ? select_card("Backup original IPL", true) : NULL;
@@ -198,8 +204,7 @@ static void inspect_rom(bool dump)
     char hash[65], detail[420];
     crypto_hash_sha256(digest, image, IPL_BYTES);
     free(image);
-    for (unsigned i = 0; i < sizeof(digest); ++i)
-        snprintf(hash + 2 * i, 3, "%02x", digest[i]);
+    format_sha256(hash, digest);
     snprintf(detail, sizeof(detail), "%s    2 MiB    CRC32 %08X\n\nSHA-256\n%.32s\n%s\n\n%s",
              rev ? rev->name : "Unknown ROM", crc, hash, hash + 32, path);
     report(dump ? "IPL backup verified" : "Original IPL", detail);
@@ -227,20 +232,28 @@ static void *boot_image(bool assign, bool installed)
     snprintf(target.device, sizeof(target.device), "%s", card->name);
     ui_busy("Checking IPL", target.path);
     const IplRevision *rev;
-    void *image = load_plain_ipl(&target, false, &rev);
-    if (!image) {
-        message("Cannot load this IPL. Select a supported plain 2 MiB IPL. Raw ROM backups cannot "
-                "boot here.");
+    void *image;
+    const char *failure = load_plain_ipl(&target, false, &rev, &image);
+    if (failure) {
+        report("IPL import failed", failure);
         return NULL;
     }
-    char info[520];
-    const char *action =
-        install  ? "Install 2 MiB to Kunai Flash. Hold Z for the menu."
-        : assign ? "Boot from this card by default. Hold Z for the menu."
-                 : "Experimental RAM boot. Video may go blank. The IPL can change SRAM settings.";
-    snprintf(info, sizeof(info), "%s    %s video    %s\n%s\n\n%s%s", rev->name,
-             video_names[rev->tv], target.device, target.path, action,
-             assign && installed ? " This replaces the installed IPL." : "");
+    char info[480], hash[65], source[72];
+    // Keep the action and checksum visible even for deep directories.
+    size_t length = strlen(target.path);
+    if (length > 46)
+        snprintf(source, sizeof(source), "%s    ...%s", target.device, target.path + length - 43);
+    else
+        snprintf(source, sizeof(source), "%s    %.46s", target.device, target.path);
+    format_sha256(hash, target.digest);
+    const char *action = install  ? "Install to Kunai Flash. Hold Z for the menu."
+                         : assign ? "Boot from this card. Hold Z for the menu."
+                                  : "RAM boot can change SRAM or leave the screen blank.";
+    snprintf(info, sizeof(info),
+             "%s    %s    2 MiB\nBoot code verified    CRC32 %08X\n\n"
+             "SHA-256\n%.32s\n%s\n\n%s%s\n%s",
+             rev->name, ipl_regions[rev->tv], (unsigned)crc32(0, image, IPL_BYTES), hash, hash + 32,
+             action, assign && installed ? "\nReplaces the installed IPL." : "", source);
     if (!confirm(install  ? "Install default IPL?"
                  : assign ? "Set as default IPL?"
                           : "Start IPL from RAM?",

@@ -115,15 +115,22 @@ const IplRevision *ipl_revision(const uint8_t *image, size_t size)
     return NULL;
 }
 
-// Use the existing low-memory DOL relocator. BS2 overwrites KunaiLoader itself.
-bool wrap_bs2(uint8_t *image, size_t size, const IplRevision *rev)
+// Validate the memory layout without modifying the image being imported.
+bool valid_bs2_layout(const uint8_t *image, size_t size, const IplRevision *rev)
 {
     if (!image || !rev || size != IPL_BYTES || rev->bs2_size <= 32 ||
         rev->bs2_size > size - HEADER || get32(image + HEADER) != BASE + rev->bs2_size)
         return false;
     uint32_t bss = get32(image + HEADER), length = get32(image + HEADER + 4);
-    if (length > 0x81800000u - bss)
+    return length <= 0x81800000u - bss;
+}
+
+// Use the existing low-memory DOL relocator. BS2 overwrites KunaiLoader itself.
+bool wrap_bs2(uint8_t *image, size_t size, const IplRevision *rev)
+{
+    if (!valid_bs2_layout(image, size, rev))
         return false;
+    uint32_t bss = get32(image + HEADER), length = get32(image + HEADER + 4);
     memset(image, 0, 256);
     put32(image, HEADER);
     put32(image + 0x48, BASE);

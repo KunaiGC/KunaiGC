@@ -65,6 +65,12 @@ during the read. The loader never writes to the original IPL ROM.
 image from SD or MMCE. The loader recognizes retail BS2 revisions by
 length and XXH3, selects the corresponding video standard and uses its
 low-memory DOL relocator to start BS2 from RAM after START confirmation.
+The confirmation screen shows the revision, region family, source, CRC32
+and SHA-256 of the entire file. NTSC revisions are shared by the USA and
+Japan. The loader checks the boot code against known revisions and validates
+its memory layout before confirmation. The full-file digest lets you compare
+the selected image with your own trusted copy. Press B to cancel.
+
 Supported revisions are NTSC 1.0, 1.1 and both 1.2 variants, PAL 1.0 and
 1.2, and MPAL 1.1. A raw encrypted backup cannot be used directly.
 The loader does not change the NTSC-U/J hardware region or patch disc

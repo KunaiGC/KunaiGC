@@ -198,7 +198,9 @@ static bool pick_file(const Storage *device, BootPath path, PickAction action, s
         for (unsigned i = 0; i < entries.count; i++)
             ui_item(i, i == pos, entries.directory[i] ? FOLDER : PLAY, entries.names[i], "");
         ui_hint(0, path);
-        ui_hint(1, entries.count ? entries.names[pos] : "No matching files or folders.");
+        ui_hint(1, entries.count           ? entries.names[pos]
+                   : bin_size == IPL_BYTES ? "No matching files. Select a plain 2 MiB .bin image."
+                                           : "No matching files or folders.");
         ui_controls(!entries.count           ? ""
                     : entries.directory[pos] ? "Open"
                     : bin_size               ? "Choose"

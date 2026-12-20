@@ -11,7 +11,8 @@ static void test_video_modes(void)
 {
     assert(menu_video_mode(VI_PAL, true, PAD_TRIGGER_Z) == &TVPal576ProgScale);
     assert(menu_video_mode(VI_PAL, false, 0) == &TVPal576IntDfScale);
-    assert(menu_video_mode(VI_DEBUG_PAL, true, PAD_TRIGGER_L | PAD_TRIGGER_Z) == &TVPal576IntDfScale);
+    assert(menu_video_mode(VI_DEBUG_PAL, true, PAD_TRIGGER_L | PAD_TRIGGER_Z) ==
+           &TVPal576IntDfScale);
     assert(menu_video_mode(VI_EURGB60, true, 0) == &TVEurgb60Hz480Prog);
     assert(menu_video_mode(VI_EURGB60, false, 0) == &TVEurgb60Hz480IntDf);
     assert(menu_video_mode(VI_NTSC, true, 0) == &TVNtsc480Prog);
@@ -30,7 +31,7 @@ static unsigned backup_count, write_count;
 static Sram current;
 static const Storage card = {.name = "MMCE A"};
 static IplTarget saved_target;
-static bool configured, missing, changed, unsupported;
+static bool configured, missing, changed, unsupported, invalid_layout, capture_import;
 static unsigned settings_writes;
 
 // Stand in for a known retail image with a synthetic BS2 header. The
@@ -138,6 +139,8 @@ bool read_exact(DISC_INTERFACE *device, const char *path, void *out, size_t size
         uint32_t bss = 0x812fffe0u + rom_revision(0x4F319F43)->bs2_size;
         for (int i = 0; i < 4; ++i)
             image[0x800 + i] = bss >> (24 - 8 * i);
+        if (invalid_layout)
+            image[0x804] = 0xff;
         image[size - 1] = changed;
         return true;
     }
@@ -159,12 +162,24 @@ bool confirm(const char *title, const char *detail)
 {
     ui_message(title, detail);
     ui_controls("START   Confirm", "Cancel", NAV_CONFIRM);
-    return (ui_wait() & PAD_BUTTON_START) != 0;
+    bool accepted = (ui_wait() & PAD_BUTTON_START) != 0;
+    if (!strcmp(title, "Install default IPL?")) {
+        assert(strstr(detail, "PAL 1.0") && strstr(detail, "Europe / Australia"));
+        assert(strstr(detail, "Boot code verified") && strstr(detail, "CRC32"));
+        assert(strstr(detail, "SHA-256") && strstr(detail, "/ipl/pal.bin"));
+        if (capture_import) {
+            FILE *f = fopen("build/gui-ipl-import.yuv", "wb");
+            assert(f && fwrite(front, 1, 480 * STRIDE, f) == 480 * STRIDE);
+            fclose(f);
+        }
+    }
+    return accepted;
 }
 void message(const char *detail) { report("KunaiLoader", detail); }
 
 int main(int argc, char **argv)
 {
+    capture_import = argc == 2 && !strcmp(argv[1], "--capture");
     test_video_modes();
     GXRModeObj mode = {.fbWidth = 640, .xfbHeight = 480};
     ui_init(&mode);
@@ -189,8 +204,20 @@ int main(int argc, char **argv)
     changed = false;
     missing = true;
     assert(!try_default_ipl() && !pending_ipl);
+    const IplRevision *revision;
+    IplTarget source = saved_target;
+    assert(strstr(load_plain_ipl(&source, false, &revision, &image), "Cannot read"));
+    assert(!image && !revision);
     missing = false;
+    invalid_layout = true;
+    assert(strstr(load_plain_ipl(&source, false, &revision, &image), "memory layout"));
+    assert(!image && !revision);
+    invalid_layout = false;
     unsupported = true;
+    assert(strstr(load_plain_ipl(&source, false, &revision, &image), "Unknown or damaged"));
+    assert(!image && !revision);
+    keys = (u16[]){PAD_BUTTON_UP, PAD_BUTTON_UP, PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    assert(!ipl_menu() && !*keys && settings_writes == 1);
     assert(!try_default_ipl() && !pending_ipl);
     unsupported = false;
     large = true;
