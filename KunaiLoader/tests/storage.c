@@ -66,6 +66,7 @@ s32 MMCE_GetDeviceID(s32 ch, u32 *id)
     return MMCE_RESULT_READY;
 }
 s32 EXI_Probe(s32 ch) { return ch == slot; }
+void netmon_settle(void) { assert(!locked); }
 s32 EXI_Lock(s32 ch, s32 dev, EXICallback cb)
 {
     assert(ch == slot && !dev && !cb && !locked);

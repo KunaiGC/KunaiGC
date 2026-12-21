@@ -8,6 +8,7 @@
 #include <stdio.h>
 
 static unsigned char flash[4032][4096];
+void netmon_settle(void) {}
 static int writes_until_fault = -1;
 
 static int read_block(const struct lfs_config *c, lfs_block_t b, lfs_off_t off, void *dst,

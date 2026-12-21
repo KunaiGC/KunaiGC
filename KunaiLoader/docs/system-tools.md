@@ -185,3 +185,16 @@ change the drive firmware. The mode lasts until the drive is reset, so an IPL
 or a program that resets the drive has to unlock it again. If the drive does
 not answer within 0.2 seconds, the boot continues without debug mode. A worn
 drive can need much longer while it looks for a disc.
+
+## Network status
+
+KunaiLoader starts the network adapter in the background when the menu opens
+and shows **Online** or **Offline** in the header. It checks the connection
+every two seconds and updates the header without any input. A check needs an IP
+address, a link and a ping reply from the router. One missed reply is
+tolerated. If the router never answers pings, address and link decide.
+
+With a Broadband Adapter, you can plug in the cable after the menu opens. While
+the adapter starts, it blocks Kunai Flash and memory card slot A for about five
+seconds. If you open them during that time, KunaiLoader shows a message and
+continues by itself.

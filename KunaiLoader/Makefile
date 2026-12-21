@@ -128,6 +128,8 @@ test: dol
 	@$(BUILD)/test-storage
 	@cc -std=gnu11 -Wall -Wextra -Werror -Itests/mock -idirafter $(LIBOGC_INC) tests/gecko.c source/etc/dol.c -o $(BUILD)/test-gecko
 	@$(BUILD)/test-gecko
+	@cc -std=gnu11 -Wall -Wextra -Werror -Itests/mock -idirafter $(LIBOGC_INC) tests/netmon.c -o $(BUILD)/test-netmon
+	@$(BUILD)/test-netmon
 	@cc -std=gnu11 -Wall -Wextra -Werror -idirafter $(LIBOGC_INC) \
         -idirafter $(DEVKITPRO)/portlibs/ppc/include -DXXH_INLINE_ALL -DXXH_VECTOR=XXH_SCALAR tests/system.c \
         source/etc/system_data.c source/etc/dol.c -l:libz.so.1 -o $(BUILD)/test-system

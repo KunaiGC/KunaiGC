@@ -16,9 +16,10 @@ int usleep(useconds_t delay)
     assert(ticks < 3000);
     return 0;
 }
-s32 EXI_Lock(s32 chan, s32 dev, EXICallback cb)
+void netmon_settle(void) { assert(!locked); }
+s32 EXI_LockEx(s32 chan, s32 dev)
 {
-    assert(!chan && dev == EXI_DEVICE_1 && !cb && !locked);
+    assert(!chan && dev == EXI_DEVICE_1 && !locked);
     locked = !deny_lock;
     return locked;
 }

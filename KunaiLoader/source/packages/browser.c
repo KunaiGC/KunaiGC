@@ -2,10 +2,10 @@
 #include "catalog.h"
 #include "storage_menu.h"
 #include "../etc/ipl_boot.h"
+#include "../etc/netmon.h"
 #include "../etc/update.h"
 #include "../kunaigc/kunaigc.h"
 #include <gccore.h>
-#include <network.h>
 #include <sdcard/gcsd.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -111,13 +111,13 @@ static const char *filename(const char *path)
 
 const char *boot_preview(BootPath app)
 {
-    // Match find_payload's removable media order. Never initiate USB or DHCP here.
+    // Match find_payload's removable media order. Never initiate USB here.
     static const unsigned order[] = {3, 1, 2, 0, 4};
     _Static_assert(sizeof(order) / sizeof(*order) == DEVICES, "Update boot preview order");
     BootPath path;
     boot_device = preview_ipl(app);
     if (boot_device) {
-        ui_status(boot_device, net_gethostip() != 0);
+        ui_status(boot_device);
         return boot_device;
     }
     boot_device = "";
@@ -140,7 +140,7 @@ const char *boot_preview(BootPath app)
         }
         break;
     }
-    ui_status(boot_device, net_gethostip() != 0);
+    ui_status(boot_device);
     return boot_device;
 }
 
@@ -583,6 +583,23 @@ static bool choose_destination(const char *name, const char *slug, const Bundle 
     }
 }
 
+static bool connect_network(void)
+{
+    netmon_start();
+    ui_message("Network", "Connecting...");
+    ui_controls("", "Cancel", NAV_NONE);
+    ui_present();
+    NetState state;
+    while ((state = netmon_poll()) == NET_STARTING) {
+        VIDEO_WaitVSync();
+        if (ui_held() & PAD_BUTTON_B)
+            return false;
+    }
+    if (state == NET_OFFLINE)
+        message("No network. Check the adapter, cable and DHCP.");
+    return state == NET_ONLINE;
+}
+
 static void *browse(bool depot)
 {
     static const Release *list[DEPOT_LIMIT];
@@ -591,13 +608,8 @@ static void *browse(bool depot)
     static Package packages[PACKAGE_LIMIT];
 #endif
     size_t count = 0;
-    ui_busy("Network", "Checking network...");
-    if (!net_gethostip() && (if_config(NULL, NULL, NULL, true) < 0 || !net_gethostip())) {
-        ui_status(boot_device, false);
-        message("No network. Check the adapter, cable and DHCP.");
+    if (!connect_network())
         return NULL;
-    }
-    ui_status(boot_device, true);
     if (depot) {
         ui_busy("Dolphin Depot", "Fetching releases...");
         count = depot_list(list);

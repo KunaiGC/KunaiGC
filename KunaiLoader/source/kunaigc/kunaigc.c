@@ -6,6 +6,7 @@
  */
 
 #include "kunaigc.h"
+#include "../etc/netmon.h"
 #include <ogc/timesupp.h>
 
 // variables used by the filesystem
@@ -29,10 +30,11 @@ struct lfs_config cfg = {
     .block_cycles = 500,
 };
 
-// A transaction owns channel 0 only after a successful lock and select.
+// A transaction owns channel 0 only after a successful lock and select. Wait
+// for the lock, because the network thread shares the channel.
 static bool select_kunai(u32 speed)
 {
-    if (!EXI_Lock(EXI_CHANNEL_0, EXI_DEVICE_1, NULL))
+    if (!EXI_LockEx(EXI_CHANNEL_0, EXI_DEVICE_1))
         return false;
     if (EXI_Select(EXI_CHANNEL_0, EXI_DEVICE_1, speed))
         return true;
@@ -106,6 +108,7 @@ static bool modify(u8 cmd, u32 address, const void *data, u32 size)
 
 uint32_t kunai_get_jedecID(void)
 {
+    netmon_settle();
     if (!kunai_reenable())
         return 0;
     u32 id = 0;

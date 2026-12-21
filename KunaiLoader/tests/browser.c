@@ -19,7 +19,9 @@ u32 PAD_ButtonsDown(int port)
     assert(*script);
     return *script++;
 }
-u32 net_gethostip(void) { return 0; }
+void netmon_start(void) {}
+NetState netmon_poll(void) { return NET_OFFLINE; }
+bool netmon_online(void) { return false; }
 DISC_INTERFACE mmce_a, mmce_b, mmce_write_a, mmce_write_b, __io_gcsda, __io_gcsdb, __io_gcsd2;
 const BootKey boot_keys[KEY_COUNT] = {{"Default", "/KUNAIGC/ipl.dol", NULL},
                                       {"A", "/a.dol", NULL},

@@ -23,7 +23,17 @@ void VIDEO_WaitVSync(void)
 }
 void *VIDEO_GetCurrentFramebuffer(void) { return front; }
 u32 PAD_ScanPads(void) { return 0; }
-u32 PAD_ButtonsDown(int port) { return port == 3 ? 8 : 0; }
+static unsigned idle_frames;
+u32 PAD_ButtonsDown(int port) { return port == 3 && !idle_frames ? 8 : 0; }
+// The connection changes while the user does nothing, then a key arrives.
+static bool online;
+bool netmon_online(void) { return online; }
+NetState netmon_poll(void)
+{
+    if (idle_frames && !--idle_frames)
+        online = !online;
+    return online ? NET_ONLINE : NET_OFFLINE;
+}
 u32 PAD_ButtonsHeld(int port) { return port == 2 ? 4 : 0; }
 
 static void dump(const char *file)
@@ -31,6 +41,27 @@ static void dump(const char *file)
     FILE *f = fopen(file, "wb");
     assert(f && fwrite(front, 1, 480 * STRIDE, f) == 480 * STRIDE);
     fclose(f);
+}
+
+// A waiting screen must show a changed connection without any input, and
+// exactly as if the whole page had been drawn again.
+static void test_live_status(void)
+{
+    static u8 expected[sizeof(frame)];
+    for (int i = 0; i < 2; ++i) {
+        bool before = online;
+        online = !before;
+        ui_home(0, "Swiss", "MMCE A");
+        memcpy(expected, frame, sizeof(frame));
+        online = before;
+        ui_home(0, "Swiss", "MMCE A");
+        assert(memcmp(expected, frame, sizeof(frame)));
+        ui_present();
+        int shown = swaps;
+        idle_frames = 3;
+        assert(ui_wait() == 8 && swaps == shown + 1 && online != before);
+        assert(!memcmp(expected, frame, sizeof(frame)));
+    }
 }
 
 int main(int argc, char **argv)
@@ -46,7 +77,8 @@ int main(int argc, char **argv)
         front = __xfb;
         memset(__xfb_back, 0, FRAME_BYTES);
         ui_init(&mode);
-        ui_status("MMCE A", true);
+        online = true;
+        ui_status("MMCE A");
         ui_flash(10240, 16128);
         ui_home(0, "Swiss", "MMCE A");
         assert(width(SMALL, capacity) <= METER_WIDTH - 92);
@@ -64,6 +96,13 @@ int main(int argc, char **argv)
         assert(front == __xfb_back && swaps == 1);
         ui_present();
         assert(swaps == 1);
+        test_live_status();
+        // Back to the first view for the captures
+        do {
+            ui_home(0, "Swiss", "MMCE A");
+            ui_present();
+        } while (front != __xfb_back);
+        swaps = 1;
         unsigned y = 166 * h / 480;
         assert(__xfb_back[y * STRIDE + 2 * 48] == palette.accent.y);
         assert(__xfb_back[y * STRIDE + 2 * 38] != palette.accent.y);

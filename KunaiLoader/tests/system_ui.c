@@ -30,6 +30,8 @@ static bool fail_backup;
 static unsigned backup_count, write_count;
 static Sram current;
 static const Storage card = {.name = "MMCE A"};
+NetState netmon_poll(void) { return NET_OFFLINE; }
+bool netmon_online(void) { return false; }
 static IplTarget saved_target;
 static bool configured, missing, changed, unsupported, invalid_layout, capture_import, scrambled;
 static unsigned settings_writes;

@@ -11,6 +11,7 @@
 #include "etc/update.h"
 #include "etc/drive.h"
 #include "etc/gecko.h"
+#include "etc/netmon.h"
 #include "etc/stub.h"
 #include "packages/catalog.h"
 #include "kunaigc/kunaigc.h"
@@ -99,6 +100,7 @@ static void *draw_menu(void)
     BootPath app;
     const char *device;
     bool refresh = true;
+    netmon_start();
     for (;;) {
         if (refresh) {
             ui_busy("KunaiLoader", "Checking boot devices...");
@@ -202,6 +204,7 @@ int main(void)
         drive_debug();
     void *dol = NULL;
     for (;;) {
+        netmon_settle();
         dol = gecko_boot(&buttons);
         if (dol)
             break;
@@ -223,6 +226,7 @@ int main(void)
         ui_message("No bootable DOL found",
                    "Check your card or boot assignment.\nDefault path  /KUNAIGC/ipl.dol");
         ui_controls("Retry", "", NAV_MENU);
+        netmon_start();
         u16 keys;
         do {
             keys = ui_wait();
@@ -232,6 +236,8 @@ int main(void)
     while (ui_held() & PAD_BUTTON_DOWN)
         VIDEO_WaitVSync();
 
+    // Do not hand over while the adapter is being started.
+    netmon_settle();
     bool bs2 = prepare_ipl_boot();
     memcpy((void *)STUB_ADDR, stub, stub_size);
     DCFlushRange((void *)STUB_ADDR, stub_size);

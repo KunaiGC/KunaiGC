@@ -28,9 +28,10 @@ void ui_progress(const char *title, unsigned percent, const char *hint)
     assert(title && percent <= 100 && !hint);
 }
 u16 ui_held(void) { return cancel ? PAD_BUTTON_B : 0; }
-s32 EXI_Lock(s32 ch, s32 dev, EXICallback cb)
+void netmon_settle(void) { assert(!locked); }
+s32 EXI_LockEx(s32 ch, s32 dev)
 {
-    assert(ch == 0 && dev == EXI_DEVICE_1 && !locked && !cb);
+    assert(ch == 0 && dev == EXI_DEVICE_1 && !locked);
     locked = true;
     return 1;
 }

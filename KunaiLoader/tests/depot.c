@@ -6,6 +6,7 @@
 #include <string.h>
 
 static unsigned char disk[8192][512];
+void netmon_settle(void) {}
 static bool ready(DISC_INTERFACE *device)
 {
     (void)device;

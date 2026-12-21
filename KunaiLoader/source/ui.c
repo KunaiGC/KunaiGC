@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "etc/netmon.h"
 #include <stdio.h>
 #include <string.h>
 #include <zlib.h>
@@ -205,10 +206,9 @@ void ui_init(GXRModeObj *mode)
     back = __xfb_back;
 }
 
-void ui_status(const char *device, bool online)
+void ui_status(const char *device)
 {
     snprintf(storage, sizeof(storage), "%s", device);
-    connected = online;
 }
 
 static void box(int x, int y, int w, int h, int radius, Color color)
@@ -299,6 +299,21 @@ static void center(int x, int y, int max, Font f, Color color, const char *s)
     text(x - (n > max ? max : n) / 2, y, max, f, color, s);
 }
 
+// Repaints its own background, so it also updates a page already drawn.
+enum { NET_X = 498, NET_Y = 12, NET_WIDTH = 102, NET_HEIGHT = 24 };
+static void draw_network(void)
+{
+    connected = netmon_online();
+    for (int y = NET_Y; y < NET_Y + NET_HEIGHT; ++y) {
+        size_t offset = y * STRIDE + NET_X * 2;
+        copy_art(frame + offset, art.background + offset, NET_WIDTH * 2);
+    }
+    stamp(NET_X, 26, art.icons[NETWORK], connected ? palette.accent : palette.muted);
+    text(NET_X + 30, 26, 72, SMALL, connected ? palette.text : palette.muted,
+         connected ? "Online" : "Offline");
+    dirty = true;
+}
+
 static void begin(void)
 {
     if (!ready) {
@@ -315,9 +330,7 @@ static void begin(void)
         box(METER_X, 22, 8, 8, 4, palette.accent);
         text(METER_X + 14, 26, 144, SMALL, palette.text, storage);
     }
-    stamp(498, 26, art.icons[NETWORK], connected ? palette.accent : palette.muted);
-    text(528, 26, 72, SMALL, connected ? palette.text : palette.muted,
-         connected ? "Online" : "Offline");
+    draw_network();
     text(METER_X, 50, 92, SMALL, palette.label, "Kunai Flash");
     int n = width(SMALL, capacity);
     text(600 - n, 50, n, SMALL, palette.text, capacity);
@@ -605,6 +618,11 @@ u16 ui_wait(void)
         PAD_ScanPads();
         for (int i = 0; i < PAD_CHANMAX; i++)
             keys |= PAD_ButtonsDown(i);
+        netmon_poll();
+        if (!keys && netmon_online() != connected) {
+            draw_network();
+            ui_present();
+        }
     } while (!keys);
     return keys;
 }

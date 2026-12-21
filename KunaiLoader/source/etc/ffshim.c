@@ -1,5 +1,6 @@
 #include "dol.h"
 #include "ffshim.h"
+#include "netmon.h"
 #include "../fatfs/ff.h"
 #include "../fatfs/diskio.h"
 #include <malloc.h>
@@ -19,8 +20,10 @@ DSTATUS disk_initialize(BYTE pdrv)
 {
     if (pdrv != 0 || !drive)
         return STA_NOINIT;
-    if (!started)
+    if (!started) {
+        netmon_settle();
         started = drive->startup(drive);
+    }
     return disk_status(pdrv);
 }
 

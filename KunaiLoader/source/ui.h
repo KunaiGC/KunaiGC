@@ -50,7 +50,7 @@ void ui_set_console(int rgb);
 // and blue.
 void ui_theme_editor(ThemeStyle style, unsigned row, bool shell, bool fine);
 void ui_flash(unsigned free_kib, unsigned total_kib);
-void ui_status(const char *device, bool online);
+void ui_status(const char *device);
 void ui_home(unsigned cursor, const char *app, const char *device);
 void ui_page(const char *title, const char *detail);
 void ui_item(unsigned row, bool selected, Icon icon, const char *name, const char *detail);
