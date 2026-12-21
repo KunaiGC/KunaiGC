@@ -58,10 +58,10 @@ bool internal_keys(KeyMap *map)
         strcpy(map->bindings[KEY_DEFAULT], "/Swiss.dol");
     return true;
 }
-bool internal_list(const char *dir, unsigned page, DolPage *out)
+bool internal_list(const char *dir, unsigned start, DolList *out)
 {
-    assert(!strcmp(dir, "/") && !page);
-    *out = (DolPage){.count = 1, .names = {"Swiss.dol"}};
+    assert(!strcmp(dir, "/") && !start);
+    *out = (DolList){.count = 1, .total = 1, .names = {"Swiss.dol"}};
     return true;
 }
 void *internal_load(const char *path)
@@ -75,11 +75,22 @@ const char *internal_set_key(unsigned key, const char *path)
     assigned = path != NULL;
     return NULL;
 }
-bool list_files(DISC_INTERFACE *d, const char *dir, unsigned page, DolPage *out, size_t bin_size)
+static unsigned listings;
+bool list_files(DISC_INTERFACE *d, const char *dir, unsigned start, DolList *out, size_t bin_size)
 {
     assert(!bin_size);
+    if (d == devices[3].read) {
+        // 100 entries. Entry 40 is a folder with one file.
+        ++listings;
+        *out = (DolList){.total = strcmp(dir, "/") ? 1 : 100};
+        for (unsigned i = start; i < out->total && out->count < LIST_ROWS; ++i) {
+            out->directory[out->count] = out->total == 100 && i == 40;
+            sprintf(out->names[out->count++], out->total == 100 ? "%02u" : "%02u.dol", i);
+        }
+        return true;
+    }
     assert(d == devices[4].read);
-    return internal_list(dir, page, out);
+    return internal_list(dir, start, out);
 }
 void *load_selected(DISC_INTERFACE *d, const char *path)
 {
@@ -133,12 +144,41 @@ const char *update_loader(bool install)
     updates += install;
     return NULL;
 }
-static void capture_keys(unsigned pos, const char *file)
+static void long_directory(void)
+{
+    BootPath path;
+    u16 keys[128] = {0};
+    // Every entry can be reached, with few card accesses.
+    for (unsigned entry = 0; entry < 100; entry += 9) {
+        memset(keys, 0, sizeof(keys));
+        for (unsigned i = 0; i < entry; ++i)
+            keys[i] = PAD_BUTTON_DOWN;
+        keys[entry] = PAD_BUTTON_A;
+        char expected[8];
+        sprintf(expected, "/%02u", entry);
+        listings = 0;
+        script = keys;
+        assert(pick_dol(devices + 3, path, PICK_LAUNCH) && !strcmp(path, expected));
+        assert(!*script && listings <= 1 + entry / 11);
+    }
+    script = (u16[]){PAD_BUTTON_UP, PAD_BUTTON_A, 0};
+    assert(pick_dol(devices + 3, path, PICK_LAUNCH) && !strcmp(path, "/99"));
+    // Leaving a folder returns to its entry.
+    memset(keys, 0, sizeof(keys));
+    for (unsigned i = 0; i < 8; ++i)
+        keys[i] = PAD_BUTTON_RIGHT;
+    const u16 rest[] = {PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_UP, PAD_BUTTON_A};
+    memcpy(keys + 8, rest, sizeof(rest));
+    script = keys;
+    assert(pick_dol(devices + 3, path, PICK_LAUNCH) && !strcmp(path, "/39") && !*script);
+}
+
+static void capture_keys(List list, const char *file)
 {
     KeyMap map = {0};
     strcpy(map.bindings[KEY_LEFT], "/apps/swiss/boot.dol");
     ui_page("Assign hotkey", "MMCE A");
-    show_keys(&map, pos, true);
+    show_keys(&map, &list, true);
     ui_hint(0, "/KUNAIGC/apps/swiss.dol");
     ui_options("Change path", "Full package", "Exclusive MMCE write");
     ui_controls("Install", "Back", NAV_PAGE);
@@ -173,11 +213,12 @@ int main(int argc, char **argv)
     flash_manager();
     assert(updates == 1 && !*script);
     if (argc == 2 && !strcmp(argv[1], "--capture")) {
-        capture_keys(2, "build/gui-buttons.yuv");
-        capture_keys(6, "build/gui-directions.yuv");
+        capture_keys((List){2, 0}, "build/gui-buttons.yuv");
+        capture_keys((List){6, 4}, "build/gui-directions.yuv");
     }
     BootPath app;
     assert(!strcmp(boot_preview(app), "MMCE B") && !strcmp(app, "Swiss"));
+    long_directory();
     script = (u16[]){PAD_BUTTON_A, PAD_BUTTON_A, 0};
     assert(launch_menu() == &payload && !*script);
     script = (u16[]){PAD_BUTTON_RIGHT, PAD_BUTTON_A, PAD_BUTTON_A, 0};
@@ -211,7 +252,7 @@ int main(int argc, char **argv)
                      0};
     assert(!assign_install(devices, "Swiss", "swiss", &bundle, &cancel) && !cancel && writes == 1 &&
            !*script);
-    puts("Boot preview, MMCE assignment, path toggle, confirmation and cancellation passed");
+    puts("Boot preview, long directories, MMCE assignment, path toggle, confirmation and cancellation passed");
 }
 
 bool internal_space(unsigned *available, unsigned *total_kib)

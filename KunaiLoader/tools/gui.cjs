@@ -139,15 +139,25 @@ async function pack() {
   function alpha() {
     return Buffer.from(mask.getImageData(0,0,24,28).data.filter((_,i)=>i%4===3));
   }
+  // Advances are in eighths of a pixel, so rounding does not add up along a
+  // line. Lato's space is too narrow at these sizes.
   for(const size of [15,18,22]) {
     mask.font='bold '+size+'px Kunai';
     for(let i=32;i<127;i++) {
       mask.clearRect(0,0,24,28);
       const ch=String.fromCharCode(i);
       mask.fillText(ch,1,14+Math.round(size*.35));
-      blocks.push(Buffer.from([Math.round(mask.measureText(ch).width)]),alpha());
+      blocks.push(Buffer.from([Math.round((ch===' '?size/4:mask.measureText(ch).width)*8)]),alpha());
     }
   }
+  // Kerning for every pair in 1/256 em. Spaces keep their width.
+  const kerning=Buffer.alloc(95*95);
+  mask.font='bold 256px Kunai';
+  const single=[...Array(95).keys()].map(i=>mask.measureText(String.fromCharCode(i+32)).width);
+  for(let i=1;i<95;i++) for(let j=1;j<95;j++)
+    kerning.writeInt8(Math.max(-128,Math.min(127,Math.round(
+      mask.measureText(String.fromCharCode(i+32,j+32)).width-single[i]-single[j]))),i*95+j);
+  blocks.push(kerning);
   for(const path of icons) {
     mask.clearRect(0,0,24,28); mask.lineWidth=2; mask.lineCap=mask.lineJoin='round';
     mask.save(); mask.translate(0,2); mask.stroke(new Path2D(path)); mask.restore();

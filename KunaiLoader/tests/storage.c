@@ -195,7 +195,7 @@ static void make_dol(u8 *data)
 static void test_hotkeys(void)
 {
     KeyMap map;
-    DolPage page;
+    DolList page;
     Bundle package = {.count = 1};
     unsigned char bytes[1030];
     memset(bytes, 0x7d, sizeof(bytes));
@@ -337,7 +337,7 @@ int main(void)
                          .features = FEATURE_MEDIUM_CANWRITE | FEATURE_MEDIUM_CANREAD};
     const char *backup = "/KUNAIGC/Backups/sram-DEADBEEF.bin";
     u8 saved[64];
-    DolPage backups;
+    DolList backups;
     assert(!save_verified(&sd, &sd, backup, buf, sizeof(saved)));
     assert(!save_verified(&sd, &sd, backup, buf, sizeof(saved)));
     assert(save_verified(&sd, &sd, backup, buf + 512, sizeof(saved)));
@@ -345,6 +345,11 @@ int main(void)
     assert(!read_exact(&sd, backup, saved, sizeof(saved)-1));
     assert(list_files(&sd, "/KUNAIGC/Backups", 0, &backups, 64) && backups.count == 1);
     assert(list_files(&sd, "/KUNAIGC/Backups", 0, &backups, 2097152) && !backups.count);
+    // A later section still reports the whole number, and hidden files are left out.
+    assert(!save_verified(&sd, &sd, "/KUNAIGC/Backups/._a.bin", buf, sizeof(saved)));
+    assert(list_files(&sd, "/KUNAIGC/Backups", 0, &backups, 64) && backups.total == 1);
+    assert(list_files(&sd, "/KUNAIGC/Backups", 1, &backups, 64) && !backups.count &&
+           backups.total == 1);
     assert(!save_fat(&sd, "/a.dol", buf, sizeof(buf)));
     assert(save_fat(&sd, "/a.dol", disk[0], 512));
     payload = load_fat(&sd, "/a.dol");

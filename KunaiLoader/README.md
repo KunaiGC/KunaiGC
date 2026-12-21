@@ -63,9 +63,10 @@ to open the menu.
 
 ## Using the menu
 
-Use <kbd>↑</kbd> <kbd>↓</kbd> to move, <kbd>←</kbd> <kbd>→</kbd> to page through
-lists, <kbd>A</kbd> to select and <kbd>B</kbd> to go back. On the home screen,
-<kbd>B</kbd> resumes normal boot.
+Use <kbd>↑</kbd> <kbd>↓</kbd> to move, <kbd>A</kbd> to select and <kbd>B</kbd> to
+go back. Long lists scroll row by row at the first and last visible entry, and
+<kbd>←</kbd> <kbd>→</kbd> jump by a page. On the home screen, <kbd>B</kbd>
+resumes normal boot.
 
 | Menu | What you can do |
 | --- | --- |
@@ -87,8 +88,8 @@ The bar tracks used space and switches to the warning color at 90%.
 
 Open **Download packages** to connect to [Dolphin Depot](https://dolphindepot.org/apps/).
 If you configured a [signed catalog](docs/development.md#optional-signed-catalog),
-choose a source first. Opening a source starts DHCP, so **Offline** on the
-home screen can be normal.
+choose a source first. The header shows whether the console is
+[**Online**](docs/system-tools.md#network-status).
 
 Press <kbd>A</kbd> to download or <kbd>B</kbd> to cancel. Once the package is
 verified, press <kbd>X</kbd> to inspect companion files or choose a destination.

@@ -149,12 +149,13 @@ bool read_keys(DISC_INTERFACE *device, KeyMap *map)
     return ok;
 }
 
-bool list_dols(DISC_INTERFACE *device, const char *dir, unsigned page, DolPage *out)
+bool list_dols(DISC_INTERFACE *device, const char *dir, unsigned start, DolList *out)
 {
-    return list_files(device, dir, page, out, 0);
+    return list_files(device, dir, start, out, 0);
 }
 
-bool list_files(DISC_INTERFACE *device, const char *dir, unsigned page, DolPage *out, size_t bin_size)
+bool list_files(DISC_INTERFACE *device, const char *dir, unsigned start, DolList *out,
+                size_t bin_size)
 {
     FATFS fs;
     DIR dp;
@@ -163,24 +164,18 @@ bool list_files(DISC_INTERFACE *device, const char *dir, unsigned page, DolPage 
     drive = device;
     bool ok = f_mount(&fs, "", 1) == FR_OK && f_opendir(&dp, dir) == FR_OK;
     if (ok) {
-        unsigned skip = page * PAGE_ROWS;
         while ((ok = f_readdir(&dp, &info) == FR_OK) && info.fname[0]) {
             bool folder = (info.fattrib & AM_DIR) != 0;
             size_t len = strlen(info.fname);
             bool match = bin_size ? info.fsize == bin_size && len > 4 &&
                                        !strcasecmp(info.fname + len - 4, ".bin")
                                   : is_dol(info.fname);
-            if ((info.fattrib & (AM_HID | AM_SYS)) || (!folder && !match) ||
+            // Names with a leading dot are hidden files, such as those macOS adds.
+            if ((info.fattrib & (AM_HID | AM_SYS)) || info.fname[0] == '.' || (!folder && !match) ||
                 strlen(dir) + strlen(info.fname) + 1 >= sizeof(BootPath))
                 continue;
-            if (skip) {
-                --skip;
+            if (out->total++ < start || out->count == LIST_ROWS)
                 continue;
-            }
-            if (out->count == PAGE_ROWS) {
-                out->more = true;
-                break;
-            }
             strcpy(out->names[out->count], info.fname);
             out->directory[out->count++] = folder;
         }

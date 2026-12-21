@@ -12,7 +12,7 @@ static bool allowed(const char *path)
     return valid_dol_path(path) && strcasecmp(path, "/KunaiLoader.dol");
 }
 
-bool internal_list(const char *dir, unsigned page, DolPage *out)
+bool internal_list(const char *dir, unsigned start, DolList *out)
 {
     memset(out, 0, sizeof(*out));
     if (!mount_flash())
@@ -21,24 +21,17 @@ bool internal_list(const char *dir, unsigned page, DolPage *out)
     bool ok = lfs_dir_open(&lfs, &d, dir) == 0;
     if (ok) {
         struct lfs_info info;
-        unsigned skip = page * PAGE_ROWS;
         int result;
         while ((result = lfs_dir_read(&lfs, &d, &info)) > 0) {
             bool folder = info.type == LFS_TYPE_DIR;
             size_t len = strlen(info.name);
-            if (!strcmp(info.name, ".") || !strcmp(info.name, "..") ||
+            if (info.name[0] == '.' ||
                 strlen(dir) + (dir[1] != 0) + len >= sizeof(BootPath) ||
                 (!folder && (len <= 4 || strcasecmp(info.name + len - 4, ".dol") ||
                              (!dir[1] && !strcasecmp(info.name, "KunaiLoader.dol")))))
                 continue;
-            if (skip) {
-                --skip;
+            if (out->total++ < start || out->count == LIST_ROWS)
                 continue;
-            }
-            if (out->count == PAGE_ROWS) {
-                out->more = true;
-                break;
-            }
             strcpy(out->names[out->count], info.name);
             out->directory[out->count++] = folder;
         }

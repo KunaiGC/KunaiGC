@@ -163,7 +163,7 @@ int main(void)
     put("/apps/test.dol", dol, sizeof(dol));
     put("/apps/readme.txt", dol, sizeof(dol));
     assert(!lfs_unmount(&lfs));
-    DolPage page;
+    DolList page;
     assert(internal_list("/", 0, &page));
     assert(page.count == 2 && page.directory[0] && !strcmp(page.names[0], "apps"));
     assert(internal_list("/apps", 0, &page) && page.count == 1 &&

@@ -14,7 +14,7 @@ const char *internal_set_drive_debug(bool on);
 // Region for NTSC IPLs. The console decides by default.
 IplRegion internal_ipl_region(void);
 const char *internal_set_ipl_region(IplRegion region);
-bool internal_list(const char *dir, unsigned page, DolPage *out);
+bool internal_list(const char *dir, unsigned start, DolList *out);
 bool internal_keys(KeyMap *map);
 const char *internal_set_key(unsigned key, const char *path);
 bool internal_default(BootPath path);

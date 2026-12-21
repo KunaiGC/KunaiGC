@@ -174,9 +174,9 @@ int main(int argc, char **argv)
         const char *sizes[] = {"523 KiB", "785 KiB", "619 KiB", "2174 KiB", "1678 KiB"};
         for (unsigned i = 0; i < 5; i++)
             ui_item(i, i == 0, DOWNLOAD, names[i], sizes[i]);
-        ui_hint(0, names[0]);
-        ui_hint(1, "Release v1.13.0");
-        ui_controls("Download", "Back", NAV_PAGE);
+        ui_scrollbar(&(List){20, 20}, 69);
+        ui_hint(0, "Release v1.13.0");
+        ui_controls("Download", "Back", ui_nav(69));
         ui_present();
         assert(front == __xfb && swaps == 2);
         if (capture && h == 480)
@@ -193,9 +193,44 @@ int main(int argc, char **argv)
         ui_controls("Install", "Back", NAV_PAGE);
         ui_present();
         ui_message("Install package?", path);
-        ui_controls("START   Confirm", "Cancel", NAV_CONFIRM);
+        ui_controls("START  Confirm", "Cancel", NAV_CONFIRM);
         ui_present();
     }
+    // Down on the last visible row scrolls by one row, Up on the first one back.
+    List list = {0};
+    for (unsigned i = 1; i < 9; ++i) {
+        ui_scroll(&list, 9, PAD_BUTTON_DOWN);
+        assert(list.pos == i && list.top == (i < UI_PAGE ? 0 : i - UI_PAGE + 1));
+    }
+    for (unsigned i = 8; i--;) {
+        ui_scroll(&list, 9, PAD_BUTTON_UP);
+        assert(list.pos == i && list.top == (i < 4 ? i : 4));
+    }
+    ui_scroll(&list, 9, PAD_BUTTON_UP);
+    assert(list.pos == 8 && list.top == 4);
+    ui_scroll(&list, 9, PAD_BUTTON_DOWN);
+    assert(!list.pos && !list.top);
+    list = (List){2, 0};
+    ui_scroll(&list, 20, PAD_BUTTON_RIGHT);
+    assert(list.pos == 7 && list.top == 5);
+    ui_scroll(&list, 20, PAD_BUTTON_LEFT);
+    assert(list.pos == 2 && !list.top);
+    list = (List){19, 15};
+    ui_scroll(&list, 3, 0);
+    assert(list.pos == 2 && !list.top);
+    ui_scroll(&list, 0, PAD_BUTTON_DOWN);
+    assert(!list.pos && !list.top);
+    assert(ui_nav(0) == NAV_NONE && ui_nav(5) == NAV_MOVE && ui_nav(6) == NAV_PAGE);
+    // Lines break between words, and a trailing space never cuts the line.
+    char line[64];
+    const char *words = "first second third";
+    int limit = width(BODY, "first second");
+    assert(!strcmp(wrap(BODY, words, limit, line, sizeof(line)), "third"));
+    assert(!strcmp(line, "first second") && width(BODY, line) <= limit);
+    assert(!*wrap(BODY, "third", limit, line, sizeof(line)) && !strcmp(line, "third"));
+    // Hints, button options and the last row do not touch.
+    assert(ROW_Y + (UI_PAGE - 1) * ROW_PITCH + ROW_HEIGHT <= HINT_Y - 9);
+    assert(HINT_Y + 8 <= OPTION_Y - 14 && OPTION_Y + 14 <= 408);
     for (int r = 0; r <= 255; r += 17)
         for (int g = 0; g <= 255; g += 17)
             for (int b = 0; b <= 255; b += 17) {
@@ -278,5 +313,5 @@ int main(int argc, char **argv)
     begin();
     assert(frame[1] == art.background[1] && !memcmp(&palette, &original, sizeof(palette)));
     puts("Theme contrast across 4096 colors and original artwork restoration passed");
-    puts("480/576-line rendering, buffer swaps, pagination and controller tests passed");
+    puts("480/576-line rendering, buffer swaps, scrolling, line breaks and controller tests passed");
 }

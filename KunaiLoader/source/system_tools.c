@@ -151,7 +151,7 @@ static void sram_menu(void)
         }
         bool valid = sram_valid(&before);
         int action = choose("SRAM Manager", items, 3,
-                            valid ? "64 bytes   Settings checksum OK"
+                            valid ? "64 bytes, settings checksum OK"
                                   : "Invalid settings. Backup or restore a known good file.",
                             &pos);
         if (action < 0)
@@ -422,8 +422,8 @@ static void system_info(void)
         snprintf(bias, sizeof(bias), "%d seconds", (int32_t)value);
     }
     snprintf(detail, sizeof(detail),
-             "Console type    %08X    Video    %s %u%c\nFlash JEDEC    %06X\nRTC    %s\nRTC bias    "
-             "%s\nSRAM    %s\n\nSlot A    %s\nSlot B    %s\nEXI 2    %s",
+             "Console type\t%08X\nVideo\t%s %u%c\nFlash JEDEC\t%06X\nRTC\t%s\nRTC bias\t%s\n"
+             "SRAM\t%s\n\nSlot A\t%s\nSlot B\t%s\nEXI 2\t%s",
              (unsigned)SYS_GetConsoleType(), mode, tv == VI_PAL ? 576u : 480u,
              VIDEO_GetScanMode() == VI_PROGRESSIVE ? 'p' : 'i', flash, rtc, bias,
              !ok              ? "Unavailable"

@@ -33,11 +33,13 @@ void ui_flash(unsigned free_kib, unsigned total_kib)
 // Compose in cached memory. Each display update is one sequential XFB copy.
 enum { WIDTH = 640, HEIGHT = 480, STRIDE = WIDTH * 2, MASK = 24 * 28 };
 typedef struct {
-    u8 advance, alpha[MASK];
+    u8 advance; // Eighths of a pixel
+    u8 alpha[MASK];
 } Glyph;
 static struct {
     u8 background[HEIGHT * STRIDE];
     Glyph font[3][95];
+    s8 kerning[95][95]; // 1/256 em
     u8 icons[NO_ICON][MASK];
     u8 buttons[ICON_COUNT - BTN_A][32][32][4];
 } art;
@@ -280,33 +282,62 @@ static const Glyph *glyph(Font f, unsigned char c)
     return &art.font[f][(c >= 32 && c < 127 ? c : '?') - 32];
 }
 
+// Distance from this character to the next one in eighths of a pixel
+static int advance(Font f, const char *s)
+{
+    static const u8 size[] = {15, 18, 22};
+    unsigned a = (unsigned char)s[0] - 32, b = (unsigned char)s[1] - 32;
+    int pair = a < 95 && b < 95 ? art.kerning[a][b] * size[f] : 0;
+    return glyph(f, *s)->advance + (pair + (pair < 0 ? -16 : 16)) / 32;
+}
+
 static int width(Font f, const char *s)
 {
     int w = 0;
     for (; *s; s++)
-        w += glyph(f, *s)->advance;
-    return w;
+        w += advance(f, s);
+    return (w + 7) / 8;
 }
 
 static void text(int x, int y, int limit, Font f, Color color, const char *s)
 {
     bool clip = width(f, s) > limit;
+    int pen = 0;
     if (clip)
         limit -= width(f, "...");
     for (; *s; s++) {
-        const Glyph *g = glyph(f, *s);
-        if (limit < g->advance)
+        int next = pen + advance(f, s);
+        if (next > limit * 8)
             break;
-        stamp(x, y, g->alpha, color);
-        x += g->advance;
-        limit -= g->advance;
+        stamp(x + (pen + 4) / 8, y, glyph(f, *s)->alpha, color);
+        pen = next;
     }
     if (clip)
         for (int i = 0; i < 3; i++) {
-            const Glyph *dot = glyph(f, '.');
-            stamp(x, y, dot->alpha, color);
-            x += dot->advance;
+            stamp(x + (pen + 4) / 8, y, glyph(f, '.')->alpha, color);
+            pen += advance(f, ".");
         }
+}
+
+// Take one line that fits. Break after a space or path separator if possible.
+static const char *wrap(Font f, const char *s, int limit, char *line, size_t size)
+{
+    size_t n = 0, last = 0;
+    for (int w = 0; s[n] && s[n] != '\n' && n < size - 1; ++n) {
+        w += advance(f, s + n);
+        if (w > limit * 8 && s[n] != ' ')
+            break;
+        if (s[n] == ' ' || s[n] == '/')
+            last = n + 1;
+    }
+    // A separator at the very start would leave an almost empty line.
+    if (s[n] && s[n] != '\n' && last > n / 3)
+        n = last;
+    memcpy(line, s, n);
+    line[n] = 0;
+    for (size_t end = n; end && line[end - 1] == ' ';)
+        line[--end] = 0;
+    return s + n + (s[n] == '\n');
 }
 
 static void center(int x, int y, int max, Font f, Color color, const char *s)
@@ -324,9 +355,10 @@ static void draw_network(void)
         size_t offset = y * STRIDE + NET_X * 2;
         copy_art(frame + offset, art.background + offset, NET_WIDTH * 2);
     }
-    stamp(NET_X, 26, art.icons[NETWORK], connected ? palette.accent : palette.muted);
-    text(NET_X + 30, 26, 72, SMALL, connected ? palette.text : palette.muted,
-         connected ? "Online" : "Offline");
+    const char *state = connected ? "Online" : "Offline";
+    int n = width(SMALL, state), x = NET_X + NET_WIDTH - n;
+    stamp(x - 30, 26, art.icons[NETWORK], connected ? palette.accent : palette.muted);
+    text(x, 26, n, SMALL, connected ? palette.text : palette.muted, state);
     touch(NET_Y, NET_Y + NET_HEIGHT);
 }
 
@@ -383,7 +415,21 @@ static void controller(int x, int cy, Icon icon)
     }
 }
 
-static void item(int x, int y, int w, int h, bool selected, Icon icon, const char *name,
+// The sprites have different sizes. Find the visible columns.
+static void extent(Icon icon, int *left, int *right)
+{
+    const u8(*sprite)[32][4] = art.buttons[icon - BTN_A];
+    *left = 32;
+    *right = 0;
+    for (int j = 0; j < 32; ++j)
+        for (int i = 0; i < 32; ++i)
+            if (sprite[j][i][3] > 128) {
+                *left = i < *left ? i : *left;
+                *right = i >= *right ? i + 1 : *right;
+            }
+}
+
+static bool item(int x, int y, int w, int h, bool selected, Icon icon, const char *name,
                  const char *detail)
 {
     Color fg = selected ? palette.ink : palette.text;
@@ -394,10 +440,10 @@ static void item(int x, int y, int w, int h, bool selected, Icon icon, const cha
     int left = x + 14, right = x + w - 14, cy = y + h / 2;
     if (icon > NO_ICON) {
         controller(left - 4, cy, icon);
-        left += 38;
+        left += 36;
     } else if (icon != NO_ICON) {
         stamp(left, cy, art.icons[icon], selected ? palette.ink : palette.label);
-        left += 34;
+        left += 36;
     }
     if (detail && *detail) {
         int n = width(SMALL, detail);
@@ -410,12 +456,29 @@ static void item(int x, int y, int w, int h, bool selected, Icon icon, const cha
         right -= 26;
     }
     text(left, cy, right - left, BODY, fg, name);
+    return width(BODY, name) <= right - left;
 }
 
-void ui_item(unsigned row, bool selected, Icon icon, const char *name, const char *detail)
+// Rows, two hint lines or one line of button options, then the footer rule
+enum { ROW_Y = 138, ROW_PITCH = 42, ROW_HEIGHT = 37, HINT_Y = 362, OPTION_Y = 388 };
+
+bool ui_item(unsigned row, bool selected, Icon icon, const char *name, const char *detail)
 {
-    if (row < UI_PAGE)
-        item(40, 143 + row * 43, 560, 37, selected, icon, name, detail);
+    return row >= UI_PAGE ||
+           item(40, ROW_Y + row * ROW_PITCH, 560, ROW_HEIGHT, selected, icon, name, detail);
+}
+
+void ui_scrollbar(const List *list, unsigned count)
+{
+    if (count <= UI_PAGE)
+        return;
+    int height = (UI_PAGE - 1) * ROW_PITCH + ROW_HEIGHT;
+    int thumb = height * UI_PAGE / count;
+    if (thumb < 16)
+        thumb = 16;
+    int y = (height - thumb) * list->top / (count - UI_PAGE);
+    box(604, ROW_Y, 4, height, 2, palette.track);
+    box(604, ROW_Y + y, 4, thumb, 2, palette.accent);
 }
 
 void ui_page(const char *title, const char *detail)
@@ -430,26 +493,62 @@ void ui_page(const char *title, const char *detail)
 
 void ui_hint(unsigned line, const char *s)
 {
-    if (line < 2)
-        text(40, 368 + line * 21, 560, SMALL, palette.muted, s);
+    if (line >= 2)
+        return;
+    int y = HINT_Y + line * 21, limit = 560;
+    if (*s == '/' && width(SMALL, s) > limit) {
+        int dots = width(SMALL, "...");
+        while (width(SMALL, s) > limit - dots)
+            ++s;
+        text(40, y, dots, SMALL, palette.muted, "...");
+        text(40 + dots, y, limit - dots, SMALL, palette.muted, s);
+        return;
+    }
+    text(40, y, limit, SMALL, palette.muted, s);
 }
 
+void ui_detail(const char *s)
+{
+    char line[128];
+    s = wrap(SMALL, s, 560, line, sizeof(line));
+    ui_hint(0, line);
+    ui_hint(1, s);
+}
+
+Navigation ui_nav(unsigned count)
+{
+    return count > UI_PAGE ? NAV_PAGE : count > 1 ? NAV_MOVE : NAV_NONE;
+}
+
+// The icon starts at x and the label follows at the same distance for each.
 static int prompt(int x, int cy, Icon icon, const char *label)
 {
-    controller(x, cy, icon);
-    text(x + 37, cy, 600 - x - 37, SMALL, palette.text, label);
-    return x + 56 + width(SMALL, label);
+    int left, right;
+    extent(icon, &left, &right);
+    controller(x - left + 1, cy, icon);
+    x += right - left + 8;
+    text(x, cy, 600 - x, SMALL, palette.text, label);
+    return x + 20 + width(SMALL, label);
+}
+
+static int prompt_right(int edge, int cy, Icon icon, const char *label)
+{
+    int left, right;
+    extent(icon, &left, &right);
+    int x = edge - width(SMALL, label) - 8 - (right - left);
+    prompt(x, cy, icon, label);
+    return x - 20;
 }
 
 void ui_options(const char *x, const char *y, const char *note)
 {
     int left = 40;
     if (*x)
-        left = prompt(left, 390, BTN_X, x);
+        left = prompt(left, OPTION_Y, BTN_X, x);
     if (*y)
-        left = prompt(left, 390, BTN_Y, y);
+        left = prompt(left, OPTION_Y, BTN_Y, y);
     if (*note)
-        text(left, 390, 600 - left, SMALL, palette.muted, note);
+        text(left, OPTION_Y, 600 - left, SMALL, palette.muted, note);
 }
 
 // Centered between the footer rule (y 408-409) and the bottom of the screen.
@@ -467,13 +566,11 @@ void ui_controls(const char *accept, const char *cancel, Navigation nav)
         int right = 600;
         if (nav == NAV_PAGE || nav == NAV_EDIT) {
             const char *horizontal = nav == NAV_EDIT ? "Change" : "Page";
-            int page = right - 37 - width(SMALL, horizontal);
-            prompt(page, CONTROLS_Y, DP_HORIZONTAL, horizontal);
-            right = page - 18;
+            right = prompt_right(right, CONTROLS_Y, DP_HORIZONTAL, horizontal);
         }
-        prompt(right - 37 - width(SMALL, action), CONTROLS_Y, DP_VERTICAL, action);
+        prompt_right(right, CONTROLS_Y, DP_VERTICAL, action);
     } else if (nav == NAV_MENU) {
-        prompt(600 - 37 - width(SMALL, "Menu"), CONTROLS_Y, BTN_Z, "Menu");
+        prompt_right(600, CONTROLS_Y, BTN_Z, "Menu");
     }
 }
 
@@ -486,7 +583,7 @@ void ui_theme_editor(ThemeStyle style, unsigned row, bool shell, bool fine)
     int rgb = custom && shell && console >= 0 ? console : menu;
     char hex[8];
     snprintf(hex, sizeof(hex), "#%06X", (unsigned)rgb);
-    enum { PANE = 272, BAR_X = 110, BAR = 146 };
+    enum { PANE = 272, BAR_X = 118, BAR = 138 };
     ui_page("Theme color", "");
     draw_console();
     const Color samples[] = {palette.track, palette.shadow, palette.accent, palette.label,
@@ -548,7 +645,7 @@ void ui_home(unsigned cursor, const char *app, const char *device)
     for (unsigned i = 0; i < HOME_ITEMS; i++)
         item(40, 151 + i * 49, 262, 42, cursor == i, icons[i], names[i], "");
     center(464, 329, 246, SMALL, palette.label, "D E F A U L T   B O O T");
-    center(464, 354, 246, TITLE, palette.text, app);
+    center(464, 354, 264, width(TITLE, app) > 264 ? BODY : TITLE, palette.text, app);
     center(464, 380, 246, SMALL, palette.muted, device);
     ui_controls("Open", "Boot", NAV_MOVE);
 }
@@ -557,20 +654,18 @@ void ui_message(const char *title, const char *message)
 {
     ui_page(title, "");
     // Long absolute paths must remain fully readable on confirmation screens.
-    for (int y = 151; *message && y <= 390; y += 22) {
+    for (int y = 148; *message && y <= 392; y += 22) {
         char line[128];
-        unsigned n = 0;
-        int w = 0;
-        while (*message && *message != '\n' && n < sizeof(line) - 1) {
-            w += glyph(BODY, *message)->advance;
-            if (w > 550)
-                break;
-            line[n++] = *message++;
+        message = wrap(BODY, message, 560, line, sizeof(line));
+        // Half an empty line separates paragraphs.
+        if (!*line)
+            y -= 10;
+        char *value = strchr(line, '\t');
+        if (value) {
+            *value++ = 0;
+            text(200, y, 400, BODY, palette.text, value);
         }
-        if (*message == '\n')
-            message++;
-        line[n] = 0;
-        text(42, y, 556, BODY, palette.text, line);
+        text(40, y, 560, BODY, value ? palette.label : palette.text, line);
     }
 }
 
@@ -669,4 +764,24 @@ unsigned ui_move(unsigned pos, unsigned count, u16 keys)
             return pos + UI_PAGE < count ? pos + UI_PAGE : count - 1;
     }
     return pos;
+}
+
+void ui_scroll(List *list, unsigned count, u16 keys)
+{
+    unsigned old = list->pos, limit = count > UI_PAGE ? count - UI_PAGE : 0;
+    unsigned pos = ui_move(old < count ? old : count ? count - 1 : 0, count, keys);
+    // A page keeps the cursor on its row.
+    if (!(keys & (PAD_BUTTON_UP | PAD_BUTTON_DOWN))) {
+        if (keys & PAD_BUTTON_RIGHT)
+            list->top += UI_PAGE;
+        else if (keys & PAD_BUTTON_LEFT)
+            list->top = list->top > UI_PAGE ? list->top - UI_PAGE : 0;
+    }
+    if (list->top > limit)
+        list->top = limit;
+    if (pos < list->top)
+        list->top = pos;
+    if (pos >= list->top + UI_PAGE)
+        list->top = pos - UI_PAGE + 1;
+    list->pos = pos;
 }

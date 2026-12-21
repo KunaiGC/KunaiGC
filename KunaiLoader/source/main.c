@@ -224,7 +224,7 @@ int main(void)
             break;
         refresh_flash();
         ui_message("No bootable DOL found",
-                   "Check your card or boot assignment.\nDefault path  /KUNAIGC/ipl.dol");
+                   "Check your card or boot assignment.\nDefault path: /KUNAIGC/ipl.dol");
         ui_controls("Retry", "", NAV_MENU);
         netmon_start();
         u16 keys;
