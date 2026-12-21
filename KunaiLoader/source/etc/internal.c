@@ -165,7 +165,7 @@ static const char *store_setting(const char *target, const void *data, size_t le
 }
 
 static const char theme_file[] = "/KUNAIGC/theme.rgb", console_file[] = "/KUNAIGC/console.rgb";
-static const char drive_file[] = "/KUNAIGC/drive-debug";
+static const char drive_file[] = "/KUNAIGC/drive-debug", region_file[] = "/KUNAIGC/ipl-region";
 
 // A preference is valid only with its exact length.
 static bool read_preference(const char *path, uint8_t *bytes, size_t length)
@@ -223,6 +223,21 @@ bool internal_drive_debug(void)
 const char *internal_set_drive_debug(bool on)
 {
     return write_preference(drive_file, on ? &(uint8_t){1} : NULL, 1);
+}
+
+IplRegion internal_ipl_region(void)
+{
+    uint8_t region;
+    return read_preference(region_file, &region, 1) && region < REGION_COUNT ? region
+                                                                             : REGION_CONSOLE;
+}
+
+const char *internal_set_ipl_region(IplRegion region)
+{
+    if ((unsigned)region >= REGION_COUNT)
+        return "Invalid IPL region.";
+    uint8_t byte = region;
+    return write_preference(region_file, region == REGION_CONSOLE ? NULL : &byte, 1);
 }
 
 const char *internal_set_key(unsigned key, const char *path)

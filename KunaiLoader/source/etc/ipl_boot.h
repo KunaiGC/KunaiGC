@@ -10,5 +10,7 @@ typedef struct {
 } LoadedIpl;
 
 const char *load_ipl(IplTarget *target, bool pinned, LoadedIpl *out);
+// Apply the region setting and make the image bootable. Frees it on failure.
+void *bootable_ipl(LoadedIpl *ipl);
 void *default_ipl(const IplRevision **revision);
 const char *preview_ipl(BootPath app);

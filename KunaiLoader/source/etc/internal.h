@@ -1,5 +1,6 @@
 #pragma once
 #include "ffshim.h"
+#include "system_data.h"
 
 // A 24-bit RGB value, or -1 for the original artwork and palette.
 int internal_theme(void);
@@ -10,6 +11,9 @@ const char *internal_set_console(int rgb);
 // Unlock the disc drive's debug commands at every boot. Off by default.
 bool internal_drive_debug(void);
 const char *internal_set_drive_debug(bool on);
+// Region for NTSC IPLs. The console decides by default.
+IplRegion internal_ipl_region(void);
+const char *internal_set_ipl_region(IplRegion region);
 bool internal_list(const char *dir, unsigned page, DolPage *out);
 bool internal_keys(KeyMap *map);
 const char *internal_set_key(unsigned key, const char *path);

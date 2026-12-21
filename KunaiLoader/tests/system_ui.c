@@ -180,6 +180,16 @@ const char *internal_set_ipl(const IplTarget *target)
         saved_target = *target;
     return NULL;
 }
+static IplRegion region;
+static bool region_error;
+IplRegion internal_ipl_region(void) { return region; }
+const char *internal_set_ipl_region(IplRegion value)
+{
+    if (region_error)
+        return "Write failed";
+    region = value;
+    return NULL;
+}
 static bool large;
 static uint8_t installed_image[IPL_BYTES];
 bool internal_ipl_supported(void) { return large; }
@@ -301,6 +311,22 @@ int main(int argc, char **argv)
     ui_init(&mode);
     test_theme_editor();
     ui_flash(872, 1792);
+    // X cycles the NTSC region. A failed write keeps the old one.
+    keys = (u16[]){PAD_BUTTON_X, PAD_BUTTON_B, 0};
+    assert(!ipl_menu() && !*keys && region == REGION_USA);
+    region_error = true;
+    keys = (u16[]){PAD_BUTTON_X, PAD_BUTTON_B, 0};
+    assert(!ipl_menu() && !*keys && region == REGION_USA);
+    region_error = false;
+    keys = (u16[]){PAD_BUTTON_X, PAD_BUTTON_B, 0};
+    assert(!ipl_menu() && !*keys && region == REGION_JAPAN);
+    if (capture_import) {
+        FILE *f = fopen("build/gui-ipl-region.yuv", "wb");
+        assert(f && fwrite(front, 1, 480 * STRIDE, f) == 480 * STRIDE);
+        fclose(f);
+    }
+    keys = (u16[]){PAD_BUTTON_X, PAD_BUTTON_B, 0};
+    assert(!ipl_menu() && !*keys && region == REGION_CONSOLE);
     keys = (u16[]){PAD_BUTTON_UP, PAD_BUTTON_UP, PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_B, 0};
     assert(!ipl_menu() && !*keys && !configured && !settings_writes);
     keys = (u16[]){PAD_BUTTON_UP,

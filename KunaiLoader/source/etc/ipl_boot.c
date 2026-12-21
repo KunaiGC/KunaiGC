@@ -48,6 +48,16 @@ const char *load_ipl(IplTarget *target, bool pinned, LoadedIpl *out)
     return NULL;
 }
 
+void *bootable_ipl(LoadedIpl *ipl)
+{
+    // An image without a region choice boots unchanged.
+    set_ipl_region(ipl->image, IPL_BYTES, ipl->revision, internal_ipl_region());
+    if (wrap_bs2(ipl->image, IPL_BYTES, ipl->revision))
+        return ipl->image;
+    free(ipl->image);
+    return NULL;
+}
+
 void *default_ipl(const IplRevision **revision)
 {
     IplTarget target;
@@ -57,12 +67,9 @@ void *default_ipl(const IplRevision **revision)
     LoadedIpl ipl;
     if (load_ipl(&target, true, &ipl))
         return NULL;
-    if (!wrap_bs2(ipl.image, IPL_BYTES, ipl.revision)) {
-        free(ipl.image);
-        return NULL;
-    }
-    *revision = ipl.revision;
-    return ipl.image;
+    void *image = bootable_ipl(&ipl);
+    *revision = image ? ipl.revision : NULL;
+    return image;
 }
 
 const char *preview_ipl(BootPath app)

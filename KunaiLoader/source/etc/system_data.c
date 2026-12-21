@@ -190,6 +190,45 @@ bool valid_bs2_layout(const uint8_t *image, size_t size, const IplRevision *rev)
     return length <= 0x81800000u - bss;
 }
 
+// USA and Japan share the NTSC boot code. It reads the console's region line
+// (VI register 0xCC00206E, bit 1) wherever they differ. Each of these loads
+// can become "li rD,value" with 2 for Japan and 0 for USA. A language in SRAM
+// other than English would force Western cards, which no NTSC console has, so
+// the card code always sees language 0. Offsets are known for NTSC 1.0 only.
+static const struct {
+    uint32_t address, load;
+    bool region;
+} region_code[] = {
+    {0x81300e6c, 0xa063006e, true},  // Disc region check
+    {0x8130b5b0, 0xa003206e, true},  // Menu language and fonts
+    {0x813450f4, 0x88030012, false}, // Memory card mount: SRAM language
+    {0x8134510c, 0xa003206e, true},  // Memory card mount: expected encoding
+    {0x81346588, 0xa2a3206e, true},  // Memory card format: encoding
+    {0x813465a0, 0x88030012, false}, // Memory card format: SRAM language
+};
+enum { REGION_LOADS = sizeof(region_code) / sizeof(*region_code) };
+
+bool ipl_has_region(const uint8_t *image, size_t size, const IplRevision *rev)
+{
+    if (!valid_bs2_layout(image, size, rev) || rev != &revisions[0])
+        return false;
+    for (unsigned i = 0; i < REGION_LOADS; ++i)
+        if (get32(image + HEADER + region_code[i].address - BASE) != region_code[i].load)
+            return false;
+    return true;
+}
+
+bool set_ipl_region(uint8_t *image, size_t size, const IplRevision *rev, IplRegion region)
+{
+    if (region == REGION_CONSOLE || !ipl_has_region(image, size, rev))
+        return false;
+    for (unsigned i = 0; i < REGION_LOADS; ++i)
+        put32(image + HEADER + region_code[i].address - BASE,
+              0x38000000 | (region_code[i].load & 0x03e00000) |
+                  (region_code[i].region && region == REGION_JAPAN ? 2 : 0));
+    return true;
+}
+
 // Use the existing low-memory DOL relocator. BS2 overwrites KunaiLoader itself.
 bool wrap_bs2(uint8_t *image, size_t size, const IplRevision *rev)
 {

@@ -131,6 +131,39 @@ int main(void)
     memset(image + 0x804, 0, 4);
     assert(wrap_bs2(image, IPL_BYTES, rev));
     assert(!memcmp(image + 0xe0, (u8[]){0x81, 0x30, 0, 0}, 4));
+    // The region choice replaces every region read of NTSC 1.0 and nothing else.
+    const IplRevision *ntsc = rom_revision(0x6DAC1F2A);
+    static const struct {
+        uint32_t at, load, usa, japan;
+    } region[] = {{0x81300e6c, 0xa063006e, 0x38600000, 0x38600002},
+                  {0x8130b5b0, 0xa003206e, 0x38000000, 0x38000002},
+                  {0x813450f4, 0x88030012, 0x38000000, 0x38000000},
+                  {0x8134510c, 0xa003206e, 0x38000000, 0x38000002},
+                  {0x81346588, 0xa2a3206e, 0x3aa00000, 0x3aa00002},
+                  {0x813465a0, 0x88030012, 0x38000000, 0x38000000}};
+    u8 *want = malloc(IPL_BYTES);
+    assert(want && ntsc);
+#define PUT(p, v)                                                                                  \
+    for (int b = 0; b < 4; ++b)                                                                    \
+    (p)[b] = (uint32_t)(v) >> (24 - 8 * b)
+    for (int japan = 0; japan < 2; ++japan) {
+        memset(image, 0, IPL_BYTES);
+        PUT(image + 0x800, 0x812fffe0u + ntsc->bs2_size);
+        memcpy(want, image, IPL_BYTES);
+        for (int i = 0; i < 6; ++i) {
+            assert(!set_ipl_region(image, IPL_BYTES, ntsc, REGION_JAPAN));
+            size_t at = 0x800 + region[i].at - 0x812fffe0u;
+            PUT(image + at, region[i].load);
+            PUT(want + at, japan ? region[i].japan : region[i].usa);
+        }
+        assert(ipl_has_region(image, IPL_BYTES, ntsc));
+        assert(!set_ipl_region(image, IPL_BYTES, ntsc, REGION_CONSOLE));
+        assert(!set_ipl_region(image, IPL_BYTES, rom_revision(0x86573808), REGION_JAPAN));
+        assert(!set_ipl_region(image, IPL_BYTES, rev, REGION_JAPAN));
+        assert(set_ipl_region(image, IPL_BYTES, ntsc, japan ? REGION_JAPAN : REGION_USA));
+        assert(!memcmp(image, want, IPL_BYTES) && wrap_bs2(image, IPL_BYTES, ntsc));
+    }
+    free(want);
     // Keystream of the Swiss port, checked against Swiss on a retail ROM dump.
     memset(image, 0, IPL_BYTES);
     ipl_descramble(image, 0, IPL_BYTES);
@@ -163,6 +196,6 @@ int main(void)
     assert(!ipl_decode(image, IPL_BYTES - 1, &encrypted) && !encrypted);
     free(copy);
     free(image);
-    puts("SRAM checksums, editing, readback, EXI errors, IPL rejection, descrambling and BS2 "
-         "relocation passed");
+    puts("SRAM checksums, editing, readback, EXI errors, IPL rejection, NTSC region, descrambling "
+         "and BS2 relocation passed");
 }

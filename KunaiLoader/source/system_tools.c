@@ -15,6 +15,8 @@
 
 extern u32 __SYS_GetRTC(u32 *ticks);
 static const char *const ipl_regions[] = {"USA / Japan", "Europe / Australia", "Brazil"};
+static const char *const ntsc_regions[REGION_COUNT] = {"Console", "USA, English",
+                                                       "Japan, Japanese"};
 
 // The caller keeps *pos, so a list reopens on the item chosen last.
 static int choose(const char *title, const char *const *items, unsigned count, const char *hint,
@@ -255,15 +257,25 @@ static void *boot_image(bool assign, bool installed)
     else
         snprintf(source, sizeof(source), "%s    %.46s", target.device, target.path);
     format_sha256(hash, target.digest);
+    // NTSC images show the region they will start in.
+    char region[40];
+    snprintf(region, sizeof(region), "%s", ipl_regions[rev->tv]);
+    IplRegion choice = internal_ipl_region();
+    bool chosen = choice != REGION_CONSOLE && ipl_has_region(image, IPL_BYTES, rev);
+    if (rev->tv == NTSC_TV && choice != REGION_CONSOLE)
+        snprintf(region, sizeof(region), "%s",
+                 chosen ? ntsc_regions[choice] : "Region set by console");
     const char *action = install  ? "Install to Kunai Flash. Hold Z for the menu."
                          : assign ? "Boot from this card. Hold Z for the menu."
                                   : "RAM boot can change SRAM or leave the screen blank.";
     snprintf(info, sizeof(info),
              "%s    %s    %s\nBoot code verified    CRC32 %08X\n\n"
-             "SHA-256\n%.32s\n%s\n\n%s%s\n%s",
-             rev->name, ipl_regions[rev->tv], ipl.encrypted ? "Encrypted" : "Decrypted",
+             "SHA-256\n%.32s\n%s\n\n%s%s%s\n%s",
+             rev->name, region, ipl.encrypted ? "Encrypted" : "Decrypted",
              (unsigned)ipl.crc, hash, hash + 32,
-             action, assign && installed ? "\nReplaces the installed IPL." : "", source);
+             action, assign && installed ? "\nReplaces the installed IPL." : "",
+             // The IPL offers to format cards from the other region.
+             chosen ? "\nFormatting a card from another region erases its saves." : "", source);
     if (!confirm(install  ? "Install default IPL?"
                  : assign ? "Set as default IPL?"
                           : "Start IPL from RAM?",
@@ -283,8 +295,7 @@ static void *boot_image(bool assign, bool installed)
         message(error ? error : "Default IPL saved. Your DOL assignments are kept as fallback.");
         return NULL;
     }
-    if (!wrap_bs2(image, IPL_BYTES, rev)) {
-        free(image);
+    if (!(image = bootable_ipl(&ipl))) {
         message("Invalid IPL boot header.");
         return NULL;
     }
@@ -302,7 +313,11 @@ static void *ipl_menu(void)
         IplTarget target;
         bool active = internal_ipl_target(&target);
         bool installed = active && !strcmp(target.device, IPL_FLASH_DEVICE);
+        IplRegion region = internal_ipl_region();
+        const char *failed = NULL;
         for (;;) {
+            char option[48];
+            snprintf(option, sizeof(option), "NTSC region: %s", ntsc_regions[region]);
             ui_page("IPL Manager", "RAM boot is experimental");
             for (unsigned i = 0; i < 5; ++i)
                 ui_item(i, i == pos,
@@ -311,11 +326,21 @@ static void *ipl_menu(void)
                                  : CARD,
                         items[i], i == 3 ? (active ? target.device : "Off") : "");
             ui_hint(0, active ? target.path : "No default IPL. Normal DOL boot is active.");
-            ui_hint(1, "Encrypted or decrypted 2 MiB image. Hold Z to change the default.");
+            ui_options(option, "",
+                       failed                   ? failed
+                       : region == REGION_JAPAN ? "Uses Japanese memory cards"
+                                                : "For NTSC 1.0 IPLs");
             ui_controls("Open", "Back", NAV_MOVE);
             u16 keys = ui_wait();
             if (keys & PAD_BUTTON_B)
                 return NULL;
+            if (keys & PAD_BUTTON_X) {
+                IplRegion next = (region + 1) % REGION_COUNT;
+                failed = internal_set_ipl_region(next) ? "Could not save the region." : NULL;
+                if (!failed)
+                    region = next;
+                continue;
+            }
             pos = ui_move(pos, 5, keys);
             if (keys & PAD_BUTTON_A)
                 break;

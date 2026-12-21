@@ -78,15 +78,40 @@ Before the jump it restores the memory mapping and video state the boot ROM
 leaves for BS2.
 The confirmation screen shows the revision, region family, whether the
 file is encrypted or decrypted, source, CRC32 and SHA-256 of the entire
-file as stored. NTSC revisions are shared by the USA and
-Japan. The loader checks the boot code against known revisions and validates
+file as stored. The loader checks the boot code against known revisions and validates
 its memory layout before confirmation. The full-file digest lets you compare
 the selected image with your own trusted copy. Press B to cancel.
 
 Supported revisions are NTSC 1.0, 1.1 and both 1.2 variants, PAL 1.0 and
 1.2, and MPAL 1.1.
-The loader does not change the NTSC-U/J hardware region or patch disc
-checks.
+
+## Choose USA or Japan for an NTSC IPL
+
+USA and Japanese consoles run the same NTSC boot code. It reads a line on the
+console's board to decide between them, so on a USA or PAL console a Japanese
+dump also starts in English. In the IPL Manager, press **X** to choose the
+**NTSC region**:
+
+| Setting | Menu | Discs | Memory cards |
+| --- | --- | --- | --- |
+| Console | As wired | As wired | As wired |
+| USA, English | English | USA | Western format |
+| Japan, Japanese | Japanese | Japan | Japanese format |
+
+The choice is saved in `/KUNAIGC/ipl-region` and applies to **Boot IPL once**
+and to the default IPL. The confirmation screen shows it. The loader changes six
+instructions in RAM after verifying the boot code. The IPL file stays as it
+is. Only NTSC 1.0 is supported so far. NTSC 1.1 and 1.2 keep the console's
+region, and PAL and MPAL images are not affected.
+
+> [!CAUTION]
+> As on a real Japanese console, the Japanese IPL reports a Western memory
+> card as unformatted and offers to format it. That erases every save on the
+> card. The same applies to Japanese cards with the USA setting.
+
+Games read the region line themselves, and software cannot change it. A
+game started from the Japanese IPL on a Western console still expects Western
+memory cards.
 
 ## Set a default IPL
 
