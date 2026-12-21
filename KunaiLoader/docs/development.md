@@ -118,7 +118,7 @@ done
 ## GUI assets
 
 The normal build uses the checked-in `assets/gui.bin`. It includes the
-background, console, controller sprites, icon masks and proportional glyphs.
+background, controller sprites, icon masks and proportional glyphs.
 Run these commands only when regenerating the assets.
 
 ```sh
@@ -127,8 +127,23 @@ node tools/gui.cjs
 ```
 
 The header and lid use the original `source/gfx/kunai_logo.h` bitmap.
-The console image is adapted from [Gamecube-console.png](https://commons.wikimedia.org/wiki/File:Gamecube-console.png)
-by Evan-Amos and Alphathon. The controller, cable and card were removed,
-the image resized and the Kunai jewel added during packing. The photo and
-its adaptations are [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
 The Lato glyphs are distributed under the [SIL Open Font License](../assets/Lato-LICENSE.txt).
+
+## 3D console
+
+The turning console comes from `assets/cube.bin`, 21 KB with about 3800
+triangles. `source/cube.c` draws it in software with four samples per pixel,
+at 30 frames per second on a GameCube. It does not use the graphics hardware,
+so the host tests check the same picture and launched programs find the
+hardware untouched.
+
+The model is adapted from [Gamecube](https://sketchfab.com/3d-models/gamecube-92dda0599e0b455287b1e817b89b8aa8)
+by lily_neko739, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+It was reduced from 107,000 triangles. The vents were rebuilt, the lettering
+and inserted memory cards removed, and the Kunai logo and closed card slots
+added. To repeat this, download the model as GLB and run:
+
+```sh
+pip install numpy scipy networkx trimesh meshoptimizer
+python3 tools/cube_model.py gamecube.glb assets/cube.bin
+```

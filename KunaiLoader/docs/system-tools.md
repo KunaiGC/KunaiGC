@@ -13,7 +13,8 @@ the console ROM and boot images, or **SRAM Manager** for console settings.
 
 Open **System Tools → Theme color** to choose the colors. The editor shows
 the exact hex value and a live preview of the shades used throughout the menu.
-The background, console artwork, text, highlights and meters follow the colors.
+A turning 3D GameCube shows the shell in the chosen color.
+The background, text, highlights and meters follow the colors.
 Dark highlights are lightened for readability. Controller icons keep their
 GameCube colors.
 
@@ -35,10 +36,9 @@ The **Style** row switches between four sets with **Left / Right**:
 - **Custom**: set the console and menu colors separately with red, green
   and blue bars. They start from the colors shown, so a shell can be tuned.
 
-With a shell, the console picture on the home screen takes its real color
-and every menu color is derived from it. The recolor keeps the shading and
-leaves the grey front panel, ports and lid as drawn. The shell values
-approximate the real consoles.
+With a shell, the 3D console here and on the home screen takes its real color
+and every menu color is derived from it. The grey front panel, ports, handle
+and lid keep their own colors. The shell values approximate the real consoles.
 
 Move **Down** to the shell row or, in Custom, to **Edit** and the bars. On
 **Edit**, **Left / Right** chooses whether the bars change the console or the

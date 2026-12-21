@@ -24,6 +24,10 @@ void VIDEO_WaitVSync(void)
 void *VIDEO_GetCurrentFramebuffer(void) { return front; }
 u32 PAD_ScanPads(void) { return 0; }
 static unsigned idle_frames;
+static u64 now = 1;
+static unsigned frame_ms;
+u64 gettime(void) { return now; }
+u32 diff_msec(u64 start, u64 end) { return end - start; }
 u32 PAD_ButtonsDown(int port) { return port == 3 && !idle_frames ? 8 : 0; }
 // The connection changes while the user does nothing, then a key arrives.
 static bool online;
@@ -32,6 +36,7 @@ NetState netmon_poll(void)
 {
     if (idle_frames && !--idle_frames)
         online = !online;
+    now += frame_ms;
     return online ? NET_ONLINE : NET_OFFLINE;
 }
 u32 PAD_ButtonsHeld(int port) { return port == 2 ? 4 : 0; }
@@ -62,6 +67,49 @@ static void test_live_status(void)
         assert(ui_wait() == 8 && swaps == shown + 1 && online != before);
         assert(!memcmp(expected, frame, sizeof(frame)));
     }
+}
+
+// The console turns while a page waits. Only its own rectangle may change, and
+// both display buffers must end up with the complete page.
+static void test_turning_console(void)
+{
+    static u8 page[sizeof(frame)];
+    ui_home(1, "Swiss", "MMCE A");
+    memcpy(page, frame, sizeof(frame));
+    ui_present();
+    int shown = swaps;
+    // The last frame toggles the connection. Toggle it once more to restore.
+    for (int i = 0; i < 2; ++i) {
+        idle_frames = 5;
+        frame_ms = 400;
+        assert(ui_wait() == 8);
+        frame_ms = 0;
+    }
+    assert(swaps >= shown + 8 && memcmp(page, frame, sizeof(frame)));
+    for (int y = 0; y < HEIGHT; ++y)
+        for (int x = 0; x < WIDTH; ++x)
+            if (y < CUBE_Y || y >= CUBE_Y + CUBE_HEIGHT || x < CUBE_X || x >= CUBE_X + CUBE_WIDTH)
+                assert(!memcmp(page + y * STRIDE + 2 * x, frame + y * STRIDE + 2 * x, 2));
+    for (int i = 0; i < 2; ++i) {
+        for (unsigned y = 0; y < video->xfbHeight; ++y)
+            assert(!memcmp((u8 *)front + y * STRIDE,
+                           frame + y * HEIGHT / video->xfbHeight * STRIDE, STRIDE));
+        now += 100; // One more step for the other buffer
+        ui_wait();
+    }
+    // A full turn returns to the same picture, and a page without the
+    // console stands still.
+    u32 before = turned;
+    memcpy(page, frame, sizeof(frame));
+    now += CUBE_TURN_MS;
+    draw_console();
+    assert(turned == before && !memcmp(page, frame, sizeof(frame)));
+    ui_page("Page", "");
+    ui_present();
+    shown = swaps;
+    now += 1000;
+    ui_wait();
+    assert(swaps == shown);
 }
 
 int main(int argc, char **argv)
@@ -97,7 +145,8 @@ int main(int argc, char **argv)
         ui_present();
         assert(swaps == 1);
         test_live_status();
-        // Back to the first view for the captures
+        test_turning_console();
+        now = 1; // Back to the first view for the captures
         do {
             ui_home(0, "Swiss", "MMCE A");
             ui_present();
@@ -188,26 +237,28 @@ int main(int argc, char **argv)
     ui_present();
     if (capture)
         dump("build/gui-theme-original.yuv");
-    // Original menu with a Jet Black shell: the shell darkens, the panel and
-    // the background around the console keep their pixels.
-    ui_set_console(0x202022);
+    // Recoloring the shell keeps the outline, the panel and the background.
+    static u8 platinum[sizeof(frame)];
+    ui_set_console(0xc4c6ca);
     ui_home(0, "Swiss", "MMCE A");
-    unsigned shell_pixels = 0, kept = 0;
-    for (int row = 0; row < SIDE; ++row) {
-        const u8 *src = art.console + row * SIDE * 2;
-        const u8 *bg = art.background + (101 + row) * STRIDE + 362 * 2;
-        const u8 *out = frame + (101 + row) * STRIDE + 362 * 2;
-        for (int i = 0; i < SIDE * 2; i += 4) {
-            if (!memcmp(src + i, bg + i, 4) || src[i + 1] < 134) {
-                kept += !memcmp(out + i, src + i, 4);
-                assert(!memcmp(out + i, src + i, 4));
-            } else if (src[i + 1] >= 148) {
-                ++shell_pixels;
-                assert(out[i] <= src[i] && abs(out[i + 1] - 128) < 8 && abs(out[i + 3] - 128) < 8);
+    memcpy(platinum, frame, sizeof(frame));
+    ui_set_console(0xf0801c);
+    ui_home(0, "Swiss", "MMCE A");
+    unsigned shell_pixels = 0, other = 0;
+    for (int y = CUBE_Y; y < CUBE_Y + CUBE_HEIGHT; ++y)
+        for (int x = CUBE_X; x < CUBE_X + CUBE_WIDTH; x += 2) {
+            const u8 *old = platinum + y * STRIDE + 2 * x, *new = frame + y * STRIDE + 2 * x;
+            const u8 *bg = art.background + y * STRIDE + 2 * x;
+            if (!memcmp(old, bg, 4))
+                assert(!memcmp(new, bg, 4));
+            if (memcmp(old, new, 4)) {
+                shell_pixels += new[1] < 112 && new[3] > 144 && old[1] > 112;
+            } else {
+                other += !!memcmp(new, bg, 4);
             }
         }
-    }
-    assert(shell_pixels > 5000 && kept > 5000);
+    assert(shell_pixels > 5000 && other > 2000);
+    ui_set_console(-1);
     // Jet Black preset: black console, grey menu derived from it.
     ui_set_theme(0x202022);
     ui_home(0, "Swiss", "MMCE A");

@@ -2,6 +2,8 @@
 #include <assert.h>
 #include "../source/system_tools.c"
 #include "../source/ui.c"
+u64 gettime(void) { return 1; }
+u32 diff_msec(u64 start, u64 end) { return end - start; }
 #include "../source/etc/menu_video.h"
 
 GXRModeObj TVPal576ProgScale, TVPal576IntDfScale, TVEurgb60Hz480Prog, TVEurgb60Hz480IntDf;

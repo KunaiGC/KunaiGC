@@ -1,5 +1,7 @@
 #include "ui.h"
+#include "cube.h"
 #include "etc/netmon.h"
+#include <ogc/lwp_watchdog.h>
 #include <stdio.h>
 #include <string.h>
 #include <zlib.h>
@@ -29,12 +31,12 @@ void ui_flash(unsigned free_kib, unsigned total_kib)
 
 // tools/gui.cjs packs static imagery as Y0/Cb/Y1/Cr and glyphs as alpha masks.
 // Compose in cached memory. Each display update is one sequential XFB copy.
-enum { WIDTH = 640, HEIGHT = 480, STRIDE = WIDTH * 2, SIDE = 204, MASK = 24 * 28 };
+enum { WIDTH = 640, HEIGHT = 480, STRIDE = WIDTH * 2, MASK = 24 * 28 };
 typedef struct {
     u8 advance, alpha[MASK];
 } Glyph;
 static struct {
-    u8 background[HEIGHT * STRIDE], console[SIDE * SIDE * 2];
+    u8 background[HEIGHT * STRIDE];
     Glyph font[3][95];
     u8 icons[NO_ICON][MASK];
     u8 buttons[ICON_COUNT - BTN_A][32][32][4];
@@ -131,8 +133,8 @@ void ui_set_theme(int rgb)
     Color inverse = rgb_color(0xffffff ^ theme);
     // A complementary hue alone cannot distinguish a grayscale warning.
     palette.warning = accent.y < 190 ? blend(inverse, paper, 180) : blend(inverse, paper, 104);
-    // Both packed images use indigo lighting. Map its chroma to the new hue
-    // while preserving luminance, antialiasing and the console's shading.
+    // The packed background uses indigo lighting. Map its chroma to the new
+    // hue while preserving luminance and antialiasing.
     for (int i = 0; i < 256; ++i) {
         int amount = i <= 128 ? 0 : i >= 192 ? 160 : (i - 128) * 5 / 2;
         Color tint = blend(black, base, amount);
@@ -141,47 +143,13 @@ void ui_set_theme(int rgb)
     }
 }
 
-// The console artwork is a shaded indigo GameCube. Its shell is the bluish
-// part. Grey panels, ports and the lid have neutral chroma. Recoloring moves
-// shell chroma to the target and shifts luminance around the indigo mean,
-// so black and platinum shells keep their shading.
-enum { SHELL_LUMA = 80 };
 static int console = -1;
-static Color shell;
-static u8 shell_y[256];
-static u16 shell_weight[256];
 
 int ui_console(void) { return console; }
 
 void ui_set_console(int rgb)
 {
     console = rgb < 0 || rgb > 0xffffff ? -1 : rgb;
-    if (console < 0)
-        return;
-    shell = rgb_color(console);
-    // Dark shells compress the shading, bright ones keep it.
-    int contrast = shell.y * 256 / SHELL_LUMA;
-    contrast = contrast < 128 ? 128 : contrast > 256 ? 256 : contrast;
-    for (int i = 0; i < 256; ++i) {
-        int y = shell.y + (i - SHELL_LUMA) * contrast / 256;
-        shell_y[i] = y < 16 ? 16 : y > 235 ? 235 : y;
-        int weight = (i - 134) * 256 / 14;
-        shell_weight[i] = weight < 0 ? 0 : weight > 256 ? 256 : weight;
-    }
-}
-
-// Applied after copy_art. Pixels identical to the background stay themed.
-static void paint_shell(u8 *dst, const u8 *src, const u8 *background, size_t size)
-{
-    for (size_t i = 0; i < size; i += 4) {
-        int w = shell_weight[src[i + 1]];
-        if (!w || !memcmp(src + i, background + i, 4))
-            continue;
-        dst[i] = src[i] + (shell_y[src[i]] - src[i]) * w / 256;
-        dst[i + 2] = src[i + 2] + (shell_y[src[i + 2]] - src[i + 2]) * w / 256;
-        dst[i + 1] += (shell.cb - dst[i + 1]) * w / 256;
-        dst[i + 3] += (shell.cr - dst[i + 3]) * w / 256;
-    }
 }
 
 static void copy_art(u8 *dst, const u8 *src, size_t size)
@@ -198,12 +166,60 @@ static void copy_art(u8 *dst, const u8 *src, size_t size)
     }
 }
 
+// Rows of the frame that changed for this display update and for the one
+// before. The back buffer lacks both.
+typedef struct {
+    int from, to;
+} Rows;
+static Rows fresh = {0, HEIGHT}, shown = {0, HEIGHT};
+
+static void touch(int from, int to)
+{
+    if (from < fresh.from)
+        fresh.from = from;
+    if (to > fresh.to)
+        fresh.to = to;
+    dirty = true;
+}
+
+// The turning console on the home screen and in the theme editor
+// Its original color is a brighter indigo that stands out from the background.
+enum { CUBE_X = 328, CUBE_Y = 93, SHELL_RGB = 0x6257bd };
+static bool turning;
+static u32 turned;
+
+static u32 turn_time(void)
+{
+    static u64 start;
+    if (!start)
+        start = gettime();
+    return diff_msec(start, gettime()) % CUBE_TURN_MS;
+}
+
+static void draw_console(void)
+{
+    turned = turn_time();
+    for (int y = CUBE_Y; y < CUBE_Y + CUBE_HEIGHT; ++y) {
+        size_t offset = y * STRIDE + CUBE_X * 2;
+        copy_art(frame + offset, art.background + offset, CUBE_WIDTH * 2);
+    }
+    cube_color(console >= 0 ? console : theme >= 0 ? theme : SHELL_RGB);
+    // Start with the front and the right side in view.
+    cube_draw(frame + CUBE_Y * STRIDE + CUBE_X * 2, STRIDE,
+              (float)turned / CUBE_TURN_MS + .93f);
+    touch(CUBE_Y, CUBE_Y + CUBE_HEIGHT);
+    turning = true;
+}
+
 void ui_init(GXRModeObj *mode)
 {
     ui_set_theme(-1);
     ui_set_console(-1);
     video = mode;
     back = __xfb_back;
+    turning = false;
+    touch(0, HEIGHT);
+    shown = fresh;
 }
 
 void ui_status(const char *device)
@@ -311,7 +327,7 @@ static void draw_network(void)
     stamp(NET_X, 26, art.icons[NETWORK], connected ? palette.accent : palette.muted);
     text(NET_X + 30, 26, 72, SMALL, connected ? palette.text : palette.muted,
          connected ? "Online" : "Offline");
-    dirty = true;
+    touch(NET_Y, NET_Y + NET_HEIGHT);
 }
 
 static void begin(void)
@@ -325,7 +341,8 @@ static void begin(void)
         ready = true;
     }
     copy_art(frame, art.background, sizeof(frame));
-    dirty = true;
+    touch(0, HEIGHT);
+    turning = false;
     if (storage[0]) {
         box(METER_X, 22, 8, 8, 4, palette.accent);
         text(METER_X + 14, 26, 144, SMALL, palette.text, storage);
@@ -469,31 +486,34 @@ void ui_theme_editor(ThemeStyle style, unsigned row, bool shell, bool fine)
     int rgb = custom && shell && console >= 0 ? console : menu;
     char hex[8];
     snprintf(hex, sizeof(hex), "#%06X", (unsigned)rgb);
+    enum { PANE = 272, BAR_X = 110, BAR = 146 };
     ui_page("Theme color", "");
-    box(40, 144, 86, 36, 7, palette.muted);
-    box(42, 146, 82, 32, 5, rgb_color(rgb));
-    text(144, 162, 148, TITLE, palette.text, hex);
+    draw_console();
     const Color samples[] = {palette.track, palette.shadow, palette.accent, palette.label,
                              palette.text};
     for (int i = 0; i < 5; ++i)
-        box(354 + i * 50, 148, 46, 28, 5, samples[i]);
-    item(40, 188, 560, 32, row == 0, NO_ICON, "Style", styles[style]);
+        box(342 + i * 50, 324, 46, 22, 5, samples[i]);
+    box(40, 144, 86, 36, 7, palette.muted);
+    box(42, 146, 82, 32, 5, rgb_color(rgb));
+    text(144, 162, 148, TITLE, palette.text, hex);
+    item(40, 188, PANE, 32, row == 0, NO_ICON, "Style", styles[style]);
     if (style == STYLE_ORIGINAL) {
-        text(40, 240, 560, SMALL, palette.muted, "KunaiLoader's own indigo and mint colors.");
+        text(40, 240, PANE, SMALL, palette.muted, "KunaiLoader's own indigo");
+        text(40, 261, PANE, SMALL, palette.muted, "and mint colors.");
     } else if (!custom) {
         const ThemePreset *presets = theme_presets[style - STYLE_GAMECUBE];
         int current = ui_theme_preset(style, theme);
-        item(40, 224, 560, 32, row == 1, NO_ICON, "Console", current < 0 ? "" : presets[current].name);
+        item(40, 224, PANE, 32, row == 1, NO_ICON, "Console", current < 0 ? "" : presets[current].name);
         for (int i = 0; i < THEME_PRESETS; ++i) {
-            int x = 40 + i * 80;
-            box(x, 266, 72, 52, 8, i == current ? palette.text : palette.track);
-            box(x + 4, 270, 64, 44, 6, rgb_color(presets[i].rgb));
+            int x = 40 + i * 40;
+            box(x, 268, 32, 40, 7, i == current ? palette.text : palette.track);
+            box(x + 4, 272, 24, 32, 5, rgb_color(presets[i].rgb));
         }
-        text(40, 340, 560, SMALL, palette.muted, "The menu colors follow the console.");
+        text(40, 332, PANE, SMALL, palette.muted, "The menu follows the console.");
     } else {
         const char *part = shell ? "Console" : "Menu";
-        item(40, 224, 560, 32, row == 1, NO_ICON, "Edit", part);
-        int x = (586 - width(SMALL, part) - 40) & ~1;
+        item(40, 224, PANE, 32, row == 1, NO_ICON, "Edit", part);
+        int x = (40 + PANE - 14 - width(SMALL, part) - 40) & ~1;
         box(x - 2, 230, 32, 20, 5, row == 1 ? palette.ink : palette.muted);
         box(x, 232, 28, 16, 4, rgb_color(rgb));
         for (unsigned i = 0; i < 3; ++i) {
@@ -501,14 +521,14 @@ void ui_theme_editor(ThemeStyle style, unsigned row, bool shell, bool fine)
             unsigned value = (rgb >> shift) & 255;
             char number[4];
             snprintf(number, sizeof(number), "%u", value);
-            item(40, y, 560, 32, row == i + 2, NO_ICON, labels[i], number);
+            item(40, y, PANE, 32, row == i + 2, NO_ICON, labels[i], number);
             // Each bar previews the full range of one channel at the current
             // values of the other two. One sample per chroma pair.
-            for (int x = 0; x < 360; x += 2) {
-                int sample = (rgb & ~(255 << shift)) | ((x * 255 / 358) << shift);
-                box(156 + x, y + 11, 2, 10, 0, rgb_color(sample));
+            for (int x = 0; x < BAR; x += 2) {
+                int sample = (rgb & ~(255 << shift)) | ((x * 255 / (BAR - 2)) << shift);
+                box(BAR_X + x, y + 11, 2, 10, 0, rgb_color(sample));
             }
-            int x = 156 + 2 * (value * 179 / 255);
+            int x = BAR_X + 2 * (value * (BAR / 2 - 1) / 255);
             box(x - 4, y + 5, 10, 22, 4, palette.ink);
             box(x - 2, y + 7, 6, 18, 3, palette.text);
         }
@@ -522,13 +542,7 @@ void ui_home(unsigned cursor, const char *app, const char *device)
     static const char *names[] = {"Launch", "Download packages", "Boot hotkeys", "Flash Manager",
                                   "System Tools"};
     begin();
-    for (int i = 0; i < SIDE; i++) {
-        u8 *dst = frame + (101 + i) * STRIDE + 362 * 2;
-        const u8 *src = art.console + i * SIDE * 2;
-        copy_art(dst, src, SIDE * 2);
-        if (console >= 0)
-            paint_shell(dst, src, art.background + (101 + i) * STRIDE + 362 * 2, SIDE * 2);
-    }
+    draw_console();
     text(40, 131, 260, SMALL, palette.label, "M A I N   M E N U");
     static const Icon icons[] = {PLAY, DOWNLOAD, PAD, CARD, CHIP};
     for (unsigned i = 0; i < HOME_ITEMS; i++)
@@ -589,8 +603,15 @@ void ui_present(void)
     if (!dirty)
         return;
     // Scale vertically for PAL without touching the preferred VI timing.
-    for (unsigned y = 0; y < video->xfbHeight; y++)
-        memcpy(back + y * STRIDE, frame + (y * HEIGHT / video->xfbHeight) * STRIDE, STRIDE);
+    int from = fresh.from < shown.from ? fresh.from : shown.from;
+    int to = fresh.to > shown.to ? fresh.to : shown.to;
+    for (unsigned y = 0; y < video->xfbHeight; y++) {
+        int row = y * HEIGHT / video->xfbHeight;
+        if (row >= from && row < to)
+            memcpy(back + y * STRIDE, frame + row * STRIDE, STRIDE);
+    }
+    shown = fresh;
+    fresh = (Rows){HEIGHT, 0};
     VIDEO_SetNextFramebuffer(back);
     VIDEO_Flush();
     do {
@@ -614,7 +635,13 @@ u16 ui_wait(void)
     ui_present();
     u16 keys = 0;
     do {
-        VIDEO_WaitVSync();
+        // Presenting a new picture waits for the display already.
+        if (turning && turn_time() != turned) {
+            draw_console();
+            ui_present();
+        } else {
+            VIDEO_WaitVSync();
+        }
         PAD_ScanPads();
         for (int i = 0; i < PAD_CHANMAX; i++)
             keys |= PAD_ButtonsDown(i);

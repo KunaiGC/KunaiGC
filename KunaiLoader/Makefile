@@ -29,7 +29,8 @@ INCLUDES	:=
 # options for code generation
 #---------------------------------------------------------------------------------
 
-CFLAGS		= -g -Os -Wall -ffunction-sections -fdata-sections $(MACHDEP) $(INCLUDE) -flto
+CFLAGS		= -g -Os -Wall -ffunction-sections -fdata-sections \
+		-fno-asynchronous-unwind-tables -fno-unwind-tables $(MACHDEP) $(INCLUDE) -flto
 CXXFLAGS	= $(CFLAGS)
 
 LDFLAGS		= -g $(MACHDEP) -Wl,--gc-sections,-Map,$(notdir $@).map -T$(DEPSDIR)/../ipl.ld
@@ -136,15 +137,15 @@ test: dol
 	@$(BUILD)/test-system
 	@cd $(BUILD) && cc -std=gnu11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
         -Wl,--gc-sections -idirafter $(LIBOGC_INC) -idirafter $(DEVKITPRO)/portlibs/ppc/include \
-        -DXXH_INLINE_ALL -DXXH_VECTOR=XXH_SCALAR ../tests/system_ui.c ../source/etc/system_data.c ../source/etc/dol.c ../source/art.S \
-        -l:libz.so.1 -l:libcrypto.so.3 -o test-system-ui
+        -DXXH_INLINE_ALL -DXXH_VECTOR=XXH_SCALAR ../tests/system_ui.c ../source/etc/system_data.c ../source/etc/dol.c ../source/cube.c ../source/art.S \
+        -l:libz.so.1 -l:libcrypto.so.3 -lm -o test-system-ui
 	@$(BUILD)/test-system-ui
 	@cd $(BUILD) && cc -std=gnu11 -Wall -Wextra -Werror $(TEST_FLAGS) -I../tests/mock \
-        -idirafter $(DEVKITPRO)/portlibs/ppc/include ../tests/ui.c ../source/art.S -l:libz.so.1 -o test-ui
+        -idirafter $(DEVKITPRO)/portlibs/ppc/include ../tests/ui.c ../source/cube.c ../source/art.S -l:libz.so.1 -lm -o test-ui
 	@$(BUILD)/test-ui
 	@cd $(BUILD) && cc -std=gnu11 -Wall -Wextra -Werror $(TEST_FLAGS) -I../tests/mock \
         -ffunction-sections -fdata-sections -Wl,--gc-sections -idirafter $(LIBOGC_INC) \
-        -idirafter $(DEVKITPRO)/portlibs/ppc/include ../tests/browser.c ../source/art.S -l:libz.so.1 -o test-browser
+        -idirafter $(DEVKITPRO)/portlibs/ppc/include ../tests/browser.c ../source/cube.c ../source/art.S -l:libz.so.1 -lm -o test-browser
 	@$(BUILD)/test-browser
 	@cc -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -Itests/mock -idirafter $(LIBOGC_INC) \
         -ffunction-sections -fdata-sections -Wl,--gc-sections tests/flash.c source/etc/internal.c \
@@ -218,7 +219,7 @@ $(OUTPUT).elf: $(OFILES)
 $(OFILES): $(DEPSDIR)/../ipl.ld $(DEPSDIR)/../Makefile
 
 $(OFILES_SOURCES) : $(HFILES)
-art.o: $(DEPSDIR)/../assets/gui.bin
+art.o: $(DEPSDIR)/../assets/gui.bin $(DEPSDIR)/../assets/cube.bin
 browser.o: $(wildcard $(DEPSDIR)/../.catalog/catalog.h)
 
 #---------------------------------------------------------------------------------

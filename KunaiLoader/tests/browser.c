@@ -3,6 +3,8 @@
 #include <ogc/exi.h>
 #include "../source/packages/browser.c"
 #include "../source/ui.c"
+u64 gettime(void) { return 1; }
+u32 diff_msec(u64 start, u64 end) { return end - start; }
 
 u8 __xfb[640 * 576 * 2], __xfb_back[640 * 576 * 2];
 static void *front;

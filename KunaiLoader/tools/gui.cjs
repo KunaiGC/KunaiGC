@@ -1,6 +1,6 @@
 // Run from KunaiLoader with @napi-rs/canvas and @fontsource/lato installed.
 // This optional offline step produces the packed, endian-independent XFB assets.
-const { createCanvas, loadImage, GlobalFonts, Path2D } = require('@napi-rs/canvas');
+const { createCanvas, GlobalFonts, Path2D } = require('@napi-rs/canvas');
 const fs = require('node:fs');
 const { deflateSync } = require('node:zlib');
 const logo = Buffer.from(fs.readFileSync('source/gfx/kunai_logo.h','utf8')
@@ -135,10 +135,6 @@ async function pack() {
   c.fillStyle='#f6f5ff'; c.fillText('Kunai',0,0); c.fillStyle='#b8acff';
   c.fillText('Loader',c.measureText('Kunai').width,0); c.restore();
   const blocks=[yuv(c,0,0,640,480)];
-  c.drawImage(await loadImage('assets/console.png'),362,101,204,204);
-  c.save(); c.translate(463,171); c.transform(.265,.034,-.068,.211,0,0);
-  mark(c,-125,-40.5,250); c.restore();
-  blocks.push(yuv(c,362,101,204,204));
   const mask=createCanvas(24,28).getContext('2d');
   function alpha() {
     return Buffer.from(mask.getImageData(0,0,24,28).data.filter((_,i)=>i%4===3));

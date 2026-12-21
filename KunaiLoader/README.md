@@ -126,6 +126,6 @@ in interlaced mode. Launched apps can select their own video mode.
 
 ---
 
-Based on iplboot · [GNU GPL v2](LICENSE) · [Artwork and font credits](docs/development.md#gui-assets)
+Based on iplboot · [GNU GPL v2](LICENSE) · [Font](docs/development.md#gui-assets) and [3D model](docs/development.md#3d-console) credits
 
 Screenshots show the [menu renderer](docs/development.md#reproduce-the-screenshots) with simulated devices and example data.
