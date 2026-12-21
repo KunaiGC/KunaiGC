@@ -75,8 +75,9 @@ carries an exact copy of **KunaiLoader.flash.dol** in a transient DOL section
 captured before video initialization. FlashUpdater checks its SHA-256 digest,
 stages it on LittleFS, reads it back and compares every byte before atomically
 replacing `/KunaiLoader.dol`. Leave enough space for both versions during the
-update. A matching interrupted staging file can be retried. Recovery firmware,
-other homebrew and settings stay in place.
+update. A packed build takes about 340 KiB, older ones about 690 KiB. A
+matching interrupted staging file can be retried. Recovery firmware, other
+homebrew and settings stay in place.
 
 KunaiRecovery does not pass a boot-source flag. The installed compact build
 has no update payload. KunaiLoader also disables it for internal chainloads

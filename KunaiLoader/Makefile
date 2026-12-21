@@ -104,18 +104,16 @@ export LIBPATHS	:=	-L$(LIBOGC_LIB) $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 export BUILDTOOLS	:=	$(CURDIR)/buildtools
 export DOL2IPL		:=	$(BUILDTOOLS)/dol2ipl.py
 ifeq ($(OS),Windows_NT)
-export DOLXZ		:=	$(BUILDTOOLS)/dolxz.exe
 export DOL2GCI		:=	$(BUILDTOOLS)/dol2gci.exe
 export DOLTOOL		:=	$(BUILDTOOLS)/doltool.exe
 else
-export DOLXZ		:=	$(BUILDTOOLS)/dolxz
 export DOL2GCI		:=	$(BUILDTOOLS)/dol2gci
 export DOLTOOL		:=	$(BUILDTOOLS)/doltool
 endif
 
 #---------------------------------------------------------------------------------
 
-.PHONY: all dol gci qoobpro qoobsx viper dol_compressed gci_compressed viper_compressed $(BUILD) clean run
+.PHONY: all dol gci qoobpro qoobsx viper $(BUILD) clean run
 
 export BUILD_MAKE := +@mkdir -p $(BUILD) && $(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
@@ -180,12 +178,6 @@ qoobsx:
 	$(BUILD_MAKE) $(OUTPUT_SX).elf
 viper:
 	$(BUILD_MAKE) $(OUTPUT).vgc
-dol_compressed:
-	$(BUILD_MAKE) $(OUTPUT)_xz.dol
-gci_compressed:
-	$(BUILD_MAKE) $(OUTPUT)_xz.gci
-viper_compressed:
-	$(BUILD_MAKE) $(OUTPUT)_xz.vgc
 
 #---------------------------------------------------------------------------------
 $(BUILD): all
@@ -197,7 +189,7 @@ clean:
 
 #---------------------------------------------------------------------------------
 run: $(BUILD)
-	usb-load $(OUTPUT)_xz.dol
+	usb-load $(OUTPUT).dol
 
 #---------------------------------------------------------------------------------
 else
@@ -211,11 +203,24 @@ DEPENDS	:=	$(OFILES:.o=.d)
 #---------------------------------------------------------------------------------
 # Base DOL
 #---------------------------------------------------------------------------------
-$(OUTPUT).flash.dol: $(OUTPUT).elf
+$(OUTPUT).raw.dol: $(OUTPUT).elf
 	@elf2dol $< $@
+$(OUTPUT).flash.dol: unpack.bin $(OUTPUT).raw.dol $(DEPSDIR)/../tools/pack.py
+	@echo pack ... $(notdir $@)
+	@python3 $(DEPSDIR)/../tools/pack.py unpack.bin $(OUTPUT).raw.dol $@
 $(OUTPUT).dol: $(OUTPUT).flash.dol $(DEPSDIR)/../tools/flash_image.py
 	@python3 $(DEPSDIR)/../tools/flash_image.py $< $@
 $(OUTPUT).elf: $(OFILES)
+
+# The unpacker runs before the loader, without libogc2 or floating point.
+UNPACKER := $(DEPSDIR)/../unpacker
+unpack.bin: $(wildcard $(UNPACKER)/*.* $(UNPACKER)/xz/*) $(DEPSDIR)/../Makefile
+	@echo unpacker ... $(notdir $@)
+	@$(CC) $(MACHDEP) -msoft-float -O2 -Wall -G0 -ffreestanding -fno-tree-loop-distribute-patterns \
+		-fno-asynchronous-unwind-tables -nostdlib -Wl,--gc-sections,--build-id=none,-z,noexecstack \
+		-T $(UNPACKER)/link.ld $(UNPACKER)/start.S $(UNPACKER)/unpack.c -o unpack.elf
+	@$(OBJCOPY) -O binary -j .text unpack.elf $@
+
 $(OFILES): $(DEPSDIR)/../ipl.ld $(DEPSDIR)/../Makefile
 
 $(OFILES_SOURCES) : $(HFILES)
@@ -232,18 +237,18 @@ browser.o: $(wildcard $(DEPSDIR)/../.catalog/catalog.h)
 #---------------------------------------------------------------------------------
 # Qoob Pro
 #---------------------------------------------------------------------------------
-$(OUTPUT).gcb: $(OUTPUT).dol
+$(OUTPUT).gcb: $(OUTPUT).flash.dol
 	@echo pack Qoob Pro IPL ... $(notdir $@)
 	@cd $(PWD); $(DOL2IPL) ipl.rom $< $@
 
 #---------------------------------------------------------------------------------
 # Qoob SX
 #---------------------------------------------------------------------------------
-$(OUTPUT)_xz.qbsx: $(OUTPUT)_xz.elf
+$(OUTPUT).qbsx: $(OUTPUT).flash.elf
 	@echo pack Qoob SX IPL ... $(notdir $@)
 	@cd $(PWD); $(DOL2IPL) /dev/null $< $@
 
-$(OUTPUT_SX).elf: $(OUTPUT)_xz.qbsx
+$(OUTPUT_SX).elf: $(OUTPUT).qbsx
 	@echo splice Qoob SX updater ... $(notdir $@)
 	@cd $(PWD); cp -f qoob_sx_13c_upgrade.elf $@
 	@cd $(PWD); dd if=$< of=$@ obs=4 seek=1851 conv=notrunc
@@ -253,23 +258,12 @@ $(OUTPUT_SX).elf: $(OUTPUT)_xz.qbsx
 #---------------------------------------------------------------------------------
 # Viper
 #---------------------------------------------------------------------------------
-$(OUTPUT).vgc: $(OUTPUT).dol
-	@echo pack Viper IPL... $(notdir $@)
-	@cd $(PWD); $(DOL2IPL) /dev/null $< $@
-	
-$(OUTPUT)_xz.vgc: $(OUTPUT)_xz.dol
+$(OUTPUT).vgc: $(OUTPUT).flash.dol
 	@echo pack Viper IPL... $(notdir $@)
 	@cd $(PWD); $(DOL2IPL) /dev/null $< $@
 
-#---------------------------------------------------------------------------------
-# Compression
-#---------------------------------------------------------------------------------
-$(OUTPUT)_xz.dol: $(OUTPUT).dol
-	@echo compress DOL ... $(notdir $@)
-	@$(DOLXZ) $< $@ -cube
-
-$(OUTPUT)_xz.elf: $(OUTPUT)_xz.dol
-	@echo convert compressed DOL to ELF ... $(notdir $@)
+$(OUTPUT).flash.elf: $(OUTPUT).flash.dol
+	@echo convert packed DOL to ELF ... $(notdir $@)
 	@$(DOLTOOL) -e $<
 
 -include $(DEPENDS)

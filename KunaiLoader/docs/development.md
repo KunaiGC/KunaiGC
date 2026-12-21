@@ -8,7 +8,8 @@ Run all commands from the [KunaiLoader directory](../).
 
 Install Python 3, devkitPPC, MMCE-capable libogc2 and the Jansson, zlib,
 xxHash and libsodium PPC portlibs. Run `make` to produce both
-`build/KunaiLoader.dol` and `build/KunaiLoader.flash.dol`.
+`build/KunaiLoader.dol` and `build/KunaiLoader.flash.dol`. Both are
+[packed](#packed-dols).
 Legacy packaging targets require additional tools or ROM inputs.
 
 The tested Linux container includes the cross compiler and native C compiler.
@@ -114,6 +115,29 @@ for screen in home depot buttons ipl sram theme theme-gamecube theme-home home-c
     -i "build/gui-$screen.yuv" -frames:v 1 "docs/images/$screen.png"
 done
 ```
+
+## Packed DOLs
+
+`tools/pack.py` compresses the linked loader with XZ and puts the unpacker
+from `unpacker/` in front of it. This halves the loader in Kunai Flash, so an
+update still fits next to Swiss on a 2 MiB flash. Unpacking takes about 0.2
+seconds on a GameCube.
+
+- The packed DOL loads at `0x80003100` and unpacks to `0x81300000`, where the
+  loader has always run. Its work memory is the 64 KiB below the loader.
+- The sections in low memory are contiguous. Launchers copy them from a buffer
+  just behind that address, and a gap would overwrite data not yet copied.
+- The update descriptor from `source/etc/update.c` stays uncompressed in the
+  unpacker, which copies it into the loader. This lets `tools/flash_image.py`
+  build the external DOL from the exact flash image, and lets an installed
+  loader turn off updates in a DOL it starts.
+- A CRC32 protects the packed data. If it does not match, the console stops
+  with the previous picture.
+
+`make test` unpacks both DOLs and compares them with the linked loader. The
+decoder in `unpacker/xz/` is [XZ Embedded](https://tukaani.org/xz/embedded.html)
+(0BSD), taken from Swiss. General DOL packers do not work here: a loader
+packed with dolxz hangs, because it runs at a high address.
 
 ## GUI assets
 

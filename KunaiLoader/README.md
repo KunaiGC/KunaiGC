@@ -31,7 +31,7 @@ from internal LittleFS. The card path above is for the app you want to run.
 | Build output | When to use it |
 | --- | --- |
 | `KunaiLoader.dol` | Run externally to try the loader or use **Flash Manager → FlashUpdater**. |
-| `KunaiLoader.flash.dol` | For manual installation, rename this compact build to `KunaiLoader.dol` on LittleFS. |
+| `KunaiLoader.flash.dol` | For manual installation, rename this smaller build (about 350 KB) to `KunaiLoader.dol` on LittleFS. |
 
 [Build both files](docs/development.md#build-and-test) · [Update an existing installation](docs/storage.md#update-kunailoader)
 
