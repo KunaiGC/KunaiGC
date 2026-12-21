@@ -228,6 +228,7 @@ int main(void)
         u32 level;
         _CPU_ISR_Disable(level);
         (void)level;
+        ipl_video_off();
         __realmode(bs1_mmu);
     }
     SYS_SwitchFiberEx((uintptr_t)dol, 0, 0, 0, STUB_ADDR, STUB_STACK);

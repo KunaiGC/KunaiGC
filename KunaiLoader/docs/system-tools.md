@@ -74,7 +74,8 @@ or MMCE. Both encrypted ROM dumps (the bytes of the chip, like Swiss
 bootrom descrambler ported from Swiss. The loader recognizes retail BS2
 revisions by length and XXH3, selects the corresponding video standard and uses its
 low-memory DOL relocator to start BS2 from RAM after START confirmation.
-Before the jump it restores the memory mapping the boot ROM leaves for BS2.
+Before the jump it restores the memory mapping and video state the boot ROM
+leaves for BS2.
 The confirmation screen shows the revision, region family, whether the
 file is encrypted or decrypted, source, CRC32 and SHA-256 of the entire
 file as stored. NTSC revisions are shared by the USA and

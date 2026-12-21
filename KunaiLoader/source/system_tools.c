@@ -345,9 +345,6 @@ bool prepare_ipl_boot(void)
     if (!rev)
         return false;
     VIDEO_SetBlack(true);
-    VIDEO_Configure(rev->tv == PAL_TV    ? &TVPal528IntDf
-                    : rev->tv == MPAL_TV ? &TVMpal480IntDf
-                                         : &TVNtsc480IntDf);
     VIDEO_Flush();
     VIDEO_WaitVSync();
     *(volatile u32 *)0x800000cc = rev->tv == PAL_TV    ? VI_PAL
@@ -355,6 +352,20 @@ bool prepare_ipl_boot(void)
                                                        : VI_NTSC;
     DCFlushRange((void *)0x800000cc, 4);
     return true;
+}
+
+// The boot ROM starts an IPL with video off and the pixel clock at its normal
+// rate. The IPL enables video before it selects the clock. Coming from 480p,
+// the doubled clock would then shift its line counter by half a line, which
+// costs every other field interrupt and shows memory next to the framebuffer.
+void ipl_video_off(void)
+{
+    vu16 *vi = (vu16 *)0xCC002000;
+    vi[1] = 2; // Reset
+    for (vu32 i = 0; i < 1000; ++i)
+        ;
+    vi[1] = 0;
+    vi[0x6C / 2] = 0; // 27 MHz
 }
 
 static void system_info(void)
