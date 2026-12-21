@@ -496,7 +496,7 @@ static void edit_theme(void)
 void *system_tools(void)
 {
     static const char *const tools[] = {"IPL Manager", "SRAM Manager", "System Information",
-                                        "Kunai Hardware", "Theme color"};
+                                        "Hardware", "Theme color"};
     unsigned pos = 0;
     for (;;) {
         int action = choose("System Tools", tools, 5, "Backups use SD or MMCE.", &pos);

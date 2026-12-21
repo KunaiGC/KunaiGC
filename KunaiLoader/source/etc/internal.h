@@ -7,6 +7,9 @@ const char *internal_set_theme(int rgb);
 // Console shell color in 24-bit RGB, or -1 to follow the menu theme.
 int internal_console(void);
 const char *internal_set_console(int rgb);
+// Unlock the disc drive's debug commands at every boot. Off by default.
+bool internal_drive_debug(void);
+const char *internal_set_drive_debug(bool on);
 bool internal_list(const char *dir, unsigned page, DolPage *out);
 bool internal_keys(KeyMap *map);
 const char *internal_set_key(unsigned key, const char *path);

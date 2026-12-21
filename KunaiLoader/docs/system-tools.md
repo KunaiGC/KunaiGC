@@ -141,8 +141,22 @@ request exclusive access.
 **System Information** shows the console type code, current video mode,
 flash JEDEC ID, RTC, SRAM clock bias, settings status and EXI device IDs.
 
-**Kunai Hardware** controls activation and passthrough. Passthrough reserves
-EXI channel 0 until you leave the screen.
+**Hardware** controls KunaiGC activation and passthrough. Passthrough reserves
+EXI channel 0 until you leave the screen. It also holds the setting for
+[disc drive debug mode](#disc-drive-debug-mode).
 
 The ROM revision identifiers come from [Dolphin](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/Core/Boot/Boot.cpp)
 and the BS2 identifiers from [Swiss](https://github.com/emukidid/swiss-gc/blob/master/cube/swiss/source/nkit.c).
+
+## Disc drive debug mode
+
+Set **System Tools → Hardware → Disc drive debug mode at boot** to **On** to
+unlock the drive's debug commands at every boot. The setting is off by default,
+is saved in `/KUNAIGC/drive-debug` and applies from the next boot. While it is
+off, KunaiLoader does not touch the drive.
+
+When it is on, KunaiLoader restarts the drive and unlocks it. This does not
+change the drive firmware. The mode lasts until the drive is reset, so an IPL
+or a program that resets the drive has to unlock it again. If the drive does
+not answer within 0.2 seconds, the boot continues without debug mode. A worn
+drive can need much longer while it looks for a disc.

@@ -246,6 +246,18 @@ int main(void)
     assert(!internal_set_theme(0x4f3f8f) && internal_console() == 0x202022);
     assert(!internal_set_console(-1) && internal_console() == -1 && internal_theme() == 0x4f3f8f);
     assert(!internal_set_theme(-1));
+    // Boot preferences. A missing or damaged file means the default.
+    assert(!internal_drive_debug() && !internal_set_drive_debug(true) && internal_drive_debug());
+    writes_until_fault = 0;
+    assert(internal_set_drive_debug(false));
+    writes_until_fault = -1;
+    assert(internal_drive_debug() && !internal_set_drive_debug(false) && !internal_drive_debug());
+    assert(!internal_set_drive_debug(false));
+    assert(mount_flash());
+    put("/KUNAIGC/drive-debug", "\x01\x01", 2);
+    assert(!lfs_unmount(&lfs) && !internal_drive_debug());
+    assert(!internal_set_drive_debug(false));
+    puts("Drive preference, damaged file and write failure passed");
     puts("LittleFS theme and console persistence, invalid file, write failure and reset passed");
     test_distribution();
     test_ipl_install();

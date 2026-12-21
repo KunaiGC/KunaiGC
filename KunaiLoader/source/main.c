@@ -9,6 +9,7 @@
 #include <ogc/machine/processor.h>
 #include "etc/internal.h"
 #include "etc/update.h"
+#include "etc/drive.h"
 #include "etc/gecko.h"
 #include "etc/stub.h"
 #include "packages/catalog.h"
@@ -37,25 +38,26 @@ static const u16 buttons_for_key[KEY_COUNT] = {
 void hardware_menu(void)
 {
     static const char *names[] = {"Deactivate KunaiGC", "Reactivate KunaiGC", "Enable passthrough",
-                                  "Disable passthrough"};
+                                  "Disable passthrough", "Disc drive debug mode at boot"};
+    enum { DRIVE = 4, ROWS };
     unsigned pos = 0;
-    bool passthrough = false;
+    bool passthrough = false, debug = internal_drive_debug();
     char flash[32];
     snprintf(flash, sizeof(flash), "Flash %06X", kunai_get_jedecID());
     const char *status = "Passthrough reserves EXI channel 0 until you leave this screen.";
     for (;;) {
         ui_page("Hardware", flash);
-        for (unsigned i = 0; i < 4; i++)
-            ui_item(i, pos == i, CHIP, names[i], "");
+        for (unsigned i = 0; i < ROWS; i++)
+            ui_item(i, pos == i, CHIP, names[i], i < DRIVE ? "" : debug ? "On" : "Off");
         ui_hint(0, status);
-        ui_controls("Apply", "Back", NAV_MOVE);
+        ui_controls(pos == DRIVE ? "Change" : "Apply", "Back", NAV_MOVE);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B) {
             if (passthrough)
                 kunai_disable_passthrough();
             return;
         }
-        pos = ui_move(pos, 4, keys);
+        pos = ui_move(pos, ROWS, keys);
         if (!(keys & PAD_BUTTON_A))
             continue;
         if (passthrough) {
@@ -78,6 +80,14 @@ void hardware_menu(void)
             break;
         case 3:
             status = "Passthrough disabled.";
+            break;
+        case DRIVE:
+            status = internal_set_drive_debug(!debug);
+            if (!status) {
+                debug = !debug;
+                status = debug ? "Saved. The drive starts in debug mode from the next boot."
+                               : "Saved. The drive is left alone from the next boot.";
+            }
             break;
         }
     }
@@ -162,6 +172,9 @@ static void *find_payload(u16 buttons)
 int main(void)
 {
     capture_update();
+    bool debug = internal_drive_debug();
+    if (debug)
+        drive_reset(); // Starts up while the video is configured
     VIDEO_Init();
     PAD_Init();
     // Controller initialization is asynchronous. Give held shortcuts a
@@ -185,6 +198,8 @@ int main(void)
 
     ui_init(rmode);
     kunai_disable();
+    if (debug)
+        drive_debug();
     void *dol = NULL;
     for (;;) {
         dol = gecko_boot(&buttons);

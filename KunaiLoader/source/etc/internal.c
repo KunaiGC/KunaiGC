@@ -165,22 +165,39 @@ static const char *store_setting(const char *target, const void *data, size_t le
 }
 
 static const char theme_file[] = "/KUNAIGC/theme.rgb", console_file[] = "/KUNAIGC/console.rgb";
+static const char drive_file[] = "/KUNAIGC/drive-debug";
+
+// A preference is valid only with its exact length.
+static bool read_preference(const char *path, uint8_t *bytes, size_t length)
+{
+    if (!mount_flash())
+        return false;
+    lfs_file_t file;
+    bool ok = !lfs_file_open(&lfs, &file, path, LFS_O_RDONLY);
+    if (ok) {
+        ok = lfs_file_size(&lfs, &file) == (lfs_soff_t)length &&
+             lfs_file_read(&lfs, &file, bytes, length) == (lfs_ssize_t)length;
+        ok = !lfs_file_close(&lfs, &file) && ok;
+    }
+    lfs_unmount(&lfs);
+    return ok;
+}
+
+// NULL removes the file and restores the default.
+static const char *write_preference(const char *path, const uint8_t *bytes, size_t length)
+{
+    if (!mount_flash())
+        return "Cannot access Kunai Flash.";
+    const char *error = store_setting(path, bytes, length);
+    lfs_unmount(&lfs);
+    return error;
+}
 
 static int read_rgb(const char *path)
 {
-    if (!mount_flash())
-        return -1;
-    lfs_file_t file;
-    int rgb = -1;
-    if (!lfs_file_open(&lfs, &file, path, LFS_O_RDONLY)) {
-        uint8_t bytes[3];
-        bool ok = lfs_file_size(&lfs, &file) == sizeof(bytes) &&
-                  lfs_file_read(&lfs, &file, bytes, sizeof(bytes)) == sizeof(bytes);
-        if (!lfs_file_close(&lfs, &file) && ok)
-            rgb = bytes[0] << 16 | bytes[1] << 8 | bytes[2];
-    }
-    lfs_unmount(&lfs);
-    return rgb;
+    uint8_t bytes[3];
+    return read_preference(path, bytes, sizeof(bytes)) ? bytes[0] << 16 | bytes[1] << 8 | bytes[2]
+                                                       : -1;
 }
 
 // -1 removes the file.
@@ -188,23 +205,25 @@ static const char *write_rgb(const char *path, int rgb)
 {
     if (rgb < -1 || rgb > 0xffffff)
         return "Invalid theme color.";
-    if (!mount_flash())
-        return "Cannot access Kunai Flash.";
-    uint8_t bytes[3] = {0};
-    if (rgb >= 0) {
-        bytes[0] = rgb >> 16;
-        bytes[1] = rgb >> 8;
-        bytes[2] = rgb;
-    }
-    const char *error = store_setting(path, rgb < 0 ? NULL : bytes, sizeof(bytes));
-    lfs_unmount(&lfs);
-    return error;
+    uint8_t bytes[3] = {rgb >> 16, rgb >> 8, rgb};
+    return write_preference(path, rgb < 0 ? NULL : bytes, sizeof(bytes));
 }
 
 int internal_theme(void) { return read_rgb(theme_file); }
 const char *internal_set_theme(int rgb) { return write_rgb(theme_file, rgb); }
 int internal_console(void) { return read_rgb(console_file); }
 const char *internal_set_console(int rgb) { return write_rgb(console_file, rgb); }
+
+bool internal_drive_debug(void)
+{
+    uint8_t on;
+    return read_preference(drive_file, &on, 1) && on == 1;
+}
+
+const char *internal_set_drive_debug(bool on)
+{
+    return write_preference(drive_file, on ? &(uint8_t){1} : NULL, 1);
+}
 
 const char *internal_set_key(unsigned key, const char *path)
 {
