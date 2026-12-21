@@ -67,13 +67,14 @@ during the read. The loader never writes to the original IPL ROM.
 > Back up SRAM first. A running IPL can change settings, and a different TV
 > standard can leave the display blank. Hold **Z** at startup to reopen the menu.
 
-**Boot IPL once** is experimental. Select a 2 MiB `.bin` image from SD
+**Boot IPL once** starts an IPL image without installing it. Select a 2 MiB `.bin` image from SD
 or MMCE. Both encrypted ROM dumps (the bytes of the chip, like Swiss
 `ipl.bin` or a Dolphin `IPL.bin`) and decrypted images (Swiss
 `ipl_clear.bin`) work. An encrypted dump is decrypted in RAM with the
 bootrom descrambler ported from Swiss. The loader recognizes retail BS2
 revisions by length and XXH3, selects the corresponding video standard and uses its
 low-memory DOL relocator to start BS2 from RAM after START confirmation.
+Before the jump it restores the memory mapping the boot ROM leaves for BS2.
 The confirmation screen shows the revision, region family, whether the
 file is encrypted or decrypted, source, CRC32 and SHA-256 of the entire
 file as stored. NTSC revisions are shared by the USA and

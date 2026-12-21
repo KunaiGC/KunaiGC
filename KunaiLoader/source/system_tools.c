@@ -16,21 +16,22 @@
 extern u32 __SYS_GetRTC(u32 *ticks);
 static const char *const ipl_regions[] = {"USA / Japan", "Europe / Australia", "Brazil"};
 
-static int choose(const char *title, const char *const *items, unsigned count, const char *hint)
+// The caller keeps *pos, so a list reopens on the item chosen last.
+static int choose(const char *title, const char *const *items, unsigned count, const char *hint,
+                  unsigned *pos)
 {
-    unsigned pos = 0;
     for (;;) {
         ui_page(title, "");
         for (unsigned i = 0; i < count; ++i)
-            ui_item(i, i == pos, CHIP, items[i], "");
+            ui_item(i, i == *pos, CHIP, items[i], "");
         ui_hint(0, hint);
         ui_controls("Open", "Back", NAV_MOVE);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B)
             return -1;
-        pos = ui_move(pos, count, keys);
+        *pos = ui_move(*pos, count, keys);
         if (keys & PAD_BUTTON_A)
-            return pos;
+            return *pos;
     }
 }
 
@@ -139,6 +140,7 @@ static void edit_sram(const Sram *before)
 static void sram_menu(void)
 {
     static const char *const items[] = {"Backup SRAM", "Restore SRAM", "Edit settings"};
+    unsigned pos = 0;
     for (;;) {
         Sram before, after;
         if (!read_sram(&before)) {
@@ -148,7 +150,8 @@ static void sram_menu(void)
         bool valid = sram_valid(&before);
         int action = choose("SRAM Manager", items, 3,
                             valid ? "64 bytes   Settings checksum OK"
-                                  : "Invalid settings. Backup or restore a known good file.");
+                                  : "Invalid settings. Backup or restore a known good file.",
+                            &pos);
         if (action < 0)
             return;
         if (action == 0)
@@ -223,8 +226,9 @@ static void *boot_image(bool assign, bool installed)
     bool install = false;
     if (assign && internal_ipl_supported()) {
         static const char *const options[] = {"Keep on SD / MMCE", "Install to Kunai Flash"};
+        unsigned pos = 0;
         int choice = choose("Default IPL storage", options, 2,
-                            "A flash install boots without the source card.");
+                            "A flash install boots without the source card.", &pos);
         if (choice < 0)
             return NULL;
         install = choice == 1;
@@ -335,11 +339,11 @@ static void *ipl_menu(void)
     }
 }
 
-void prepare_ipl_video(void)
+bool prepare_ipl_boot(void)
 {
     const IplRevision *rev = pending_ipl;
     if (!rev)
-        return;
+        return false;
     VIDEO_SetBlack(true);
     VIDEO_Configure(rev->tv == PAL_TV    ? &TVPal528IntDf
                     : rev->tv == MPAL_TV ? &TVMpal480IntDf
@@ -350,6 +354,7 @@ void prepare_ipl_video(void)
                                   : rev->tv == MPAL_TV ? VI_MPAL
                                                        : VI_NTSC;
     DCFlushRange((void *)0x800000cc, 4);
+    return true;
 }
 
 static void system_info(void)
@@ -481,8 +486,9 @@ void *system_tools(void)
 {
     static const char *const tools[] = {"IPL Manager", "SRAM Manager", "System Information",
                                         "Kunai Hardware", "Theme color"};
+    unsigned pos = 0;
     for (;;) {
-        int action = choose("System Tools", tools, 5, "Backups use SD or MMCE.");
+        int action = choose("System Tools", tools, 5, "Backups use SD or MMCE.", &pos);
         if (action < 0)
             return NULL;
         if (action == 0) {

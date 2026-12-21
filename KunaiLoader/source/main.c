@@ -6,6 +6,7 @@
 #include <sdcard/gcsd.h>
 #include <string.h>
 #include <ogc/system.h>
+#include <ogc/machine/processor.h>
 #include "etc/internal.h"
 #include "etc/update.h"
 #include "etc/gecko.h"
@@ -15,6 +16,11 @@
 
 #define STUB_ADDR 0x80001000
 #define STUB_STACK 0x80003000
+
+// libogc2 runs a routine in real mode and returns to the caller with
+// translation enabled by the routine itself.
+extern void __realmode(void (*routine)(void));
+extern void bs1_mmu(void);
 
 // Override libogc2's weak arena pointers. A previous loader may have left
 // low-memory arena bounds that overlap our high-memory image or framebuffer.
@@ -211,11 +217,19 @@ int main(void)
     while (ui_held() & PAD_BUTTON_DOWN)
         VIDEO_WaitVSync();
 
-    prepare_ipl_video();
+    bool bs2 = prepare_ipl_boot();
     memcpy((void *)STUB_ADDR, stub, stub_size);
     DCFlushRange((void *)STUB_ADDR, stub_size);
     ICInvalidateRange((void *)STUB_ADDR, stub_size);
     SYS_ResetSystem(SYS_SHUTDOWN, 0, false);
+    if (bs2) {
+        // BS2 relies on the boot ROM's MMU setup, see etc/bs1_mmu.S. The
+        // switch runs in real mode, so no interrupt may arrive meanwhile.
+        u32 level;
+        _CPU_ISR_Disable(level);
+        (void)level;
+        __realmode(bs1_mmu);
+    }
     SYS_SwitchFiberEx((uintptr_t)dol, 0, 0, 0, STUB_ADDR, STUB_STACK);
     return 0;
 }
