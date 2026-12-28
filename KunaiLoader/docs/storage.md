@@ -2,21 +2,46 @@
 
 # Storage and boot hotkeys
 
+## Connected devices
+
+Device lists show only what is plugged in: **MMCE A/B** for an MMCE device,
+**SD Gecko A/B** for an adapter with a card and **SD2SP2** for a card in serial
+port 2. Memory cards, USB Geckos, network adapters and empty adapters are not
+listed. The list follows cards that are inserted or removed while it is shown.
+
 ## Assign boot hotkeys
 
-Hold Z and select **Boot hotkeys**. Pick Internal Flash (LittleFS), MMCE A/B, SD
-Gecko A/B or SD2SP2. Each row shows the assigned filename, an existing
+Hold Z and select **Boot hotkeys**. Pick Internal Flash (LittleFS) or a
+connected device. Each row shows the assigned filename, an existing
 legacy file or **Unassigned**. Choose a row with Up/Down and press A to browse.
 Press A to enter a folder or select a DOL, Left/Right to page and B to go
 up one folder. START confirms the new assignment. X on a row restores
-the original lookup after confirmation. Neither operation moves the DOL.
+the original lookup after confirmation. Neither operation moves or deletes a DOL.
+
+The **START** row sets what boots when START is held at power-on. Without an
+assignment it boots `/swiss.dol`, and without that file the default DOL,
+skipping a default IPL.
+
+### Internal Flash
+
+For Internal Flash, A first asks where the DOL is:
+
+- **Internal Flash** assigns a DOL that is already there.
+- **A card** copies the DOL to the top level of Kunai Flash under its own name,
+  then assigns it. A package's `boot.dol` takes the folder's name. Companion
+  files are not copied.
+
+A different file of the same name is replaced only after the new copy is
+written and verified. If Kunai Flash cannot hold both, the confirmation says so:
+the old file is then removed first. Other DOLs stay until you
+[delete them](#delete-a-dol).
 
 Internal Flash is also available under **Launch**. Its browser shows free
 space in KiB and hides the recovery loader's `/KunaiLoader.dol` to prevent
 recursive boot. Internal assignments use the same paths as card assignments
 on a separate LittleFS volume. Changes use an atomic rename. Clearing an
 internal assignment with X returns that key to the external search order.
-Only START has an implicit internal filename.
+Only START has an implicit internal filename, `/swiss.dol`.
 
 ### Assignment files
 
@@ -24,7 +49,7 @@ Each card stores assignments in `/KUNAIGC/<button>.key`, for example
 `/KUNAIGC/x.key` or `/KUNAIGC/default.key`. Each file contains one absolute
 DOL path without a trailing newline. If no mapping is present or the target
 cannot be read or fails validation, the loader checks the original file on that device, such as
-`/x.dol`, `/left.dol` or `/KUNAIGC/ipl.dol`, then continues in device order.
+`/x.dol`, `/left.dol`, `/swiss.dol` for START or `/KUNAIGC/ipl.dol`, then continues in device order.
 A file on a higher-priority card can take precedence over a later card.
 Each button uses its own staging and backup files, such as `x.new` and
 `x.bak`. If power fails between renames and the main assignment is missing,
@@ -60,23 +85,19 @@ allocated space and uses the theme’s warning color at 90% usage. Capacity excl
 recovery area. The display refreshes after flash operations. An unavailable
 filesystem is never formatted automatically.
 
-### START DOL
+### Copy a DOL from a card
 
-**Flash Manager → START DOL** shows whether `/swiss.dol`, the DOL that boots
-when START is held at power-on, is installed. Press A, choose a card and a
-DOL, and confirm with START. Any DOL works, whatever its name; companion
-files are not copied. B in the file list returns to the card list. X removes
-the installed DOL after confirmation.
-
-An installed DOL is replaced only after the new one is written and verified.
-If Kunai Flash cannot hold both, the confirmation says so: the old DOL is then
-removed first, and a failed write leaves the slot empty.
+Select **Flash Manager → Copy a DOL from a card**, choose a connected card,
+browse to a DOL and confirm with START. It is copied to the top level of Kunai
+Flash without a hotkey, with the same naming and replacement rules as for
+[hotkeys](#internal-flash). Launch it from **Launch → Internal Flash**, or assign
+it under **Boot hotkeys**.
 
 ### Delete a DOL
 
 Select **Flash Manager → Delete a DOL**, browse to a file, and confirm its
 full path with START. B cancels. Deletion also clears matching internal
-assignments. Deleting `/swiss.dol` frees the START slot. The manager hides
+assignments. The manager hides
 and protects `/KunaiLoader.dol` and cannot delete folders or non-DOL files.
 
 ### Update KunaiLoader
@@ -105,19 +126,19 @@ to cancel during transfer. After verification, choose a destination.
 Press X on this screen to inspect any companion files.
 
 - **RAM** launches the DOL once without saving.
-- **MMCE A/B, SD Gecko A/B or SD2SP2** opens the hotkey picker. Select
+- **A card** opens the hotkey picker. Select
   Default, a button, or **Install without assigning a hotkey**. Press A to
   review the install and START to confirm. X switches
   between a Depot package's original path and `/KUNAIGC/apps/<slug>.dol`.
   Companions keep their archive paths. Y toggles a DOL-only install.
-- **Internal Flash (LittleFS)** saves only the DOL to LittleFS as `swiss.dol`,
-  the filename used by [START](#start-dol) regardless of the app. Press START
-  again to confirm; an installed DOL is replaced the same way as from a card.
-  Leave power on until completion. This can take several minutes.
+- **Internal Flash (LittleFS)** opens the same picker and saves only the DOL,
+  to the top level of Kunai Flash, for example as `/swiss.dol`. See [Internal
+  Flash](#internal-flash). Leave power on until completion. This can take
+  several minutes.
 
 ### Companion files and conflicts
 
-RAM and START launches may need companion files already on the card.
+RAM and Internal Flash launches may need companion files already on the card.
 Existing boot files are never replaced. Matching companions are
 reused. If a companion differs, installation stops before writing anything.
 Swiss v0.7.0 and Cubiboot New UI v1.13.0 ship different versions of

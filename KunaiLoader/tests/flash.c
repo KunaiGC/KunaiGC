@@ -146,25 +146,35 @@ int main(void)
     unsigned char data[9501], copy[9501];
     memset(data, 0x4e, sizeof(data));
     assert(!lfs_format(&fs, &config) && !lfs_mount(&fs, &config));
-    assert(!start_size(&fs));
-    assert(save_start(&fs, data, sizeof(flash), false));
-    assert(!save_start(&fs, data, sizeof(data), false) && start_size(&fs) == sizeof(data));
+    const char *slot = "/swiss.dol";
+    assert(!dol_size(&fs, slot));
+    assert(save_dol(&fs, slot, data, sizeof(flash), false));
+    assert(!save_dol(&fs, slot, data, sizeof(data), false) && dol_size(&fs, slot) == sizeof(data));
     // Replacing keeps the old DOL until the new one is in place, also after
     // an interrupted write left its staging file.
     assert(!lfs_file_open(&fs, &file, "package.tmp", LFS_O_WRONLY | LFS_O_CREAT));
     assert(!lfs_file_close(&fs, &file));
-    assert(save_start(&fs, data, sizeof(flash), false) && start_size(&fs) == sizeof(data));
+    assert(save_dol(&fs, slot, data, sizeof(flash), false) && dol_size(&fs, slot) == sizeof(data));
     data[0] = 0x21;
-    assert(!save_start(&fs, data, sizeof(data), false));
-    assert(!lfs_file_open(&fs, &file, "swiss.dol", LFS_O_RDONLY));
+    assert(!save_dol(&fs, slot, data, sizeof(data), false));
+    assert(!lfs_file_open(&fs, &file, slot, LFS_O_RDONLY));
     assert(lfs_file_read(&fs, &file, copy, sizeof(copy)) == sizeof(data));
     assert(!memcmp(copy, data, sizeof(data)));
     assert(!lfs_file_close(&fs, &file));
+    // An identical file is neither removed nor written again.
+    writes_until_fault = 0;
+    assert(!save_dol(&fs, slot, data, sizeof(data), true));
+    writes_until_fault = -1;
     // Room that only exists once the old DOL is gone.
     size_t free_blocks = fs.cfg->block_count - lfs_fs_size(&fs);
     size_t large = (free_blocks - 2) * fs.cfg->block_size;
     assert(!flash_fits(&fs, large, 0) && flash_fits(&fs, large, sizeof(data)));
-    assert(!save_start(&fs, data, sizeof(data), true) && start_size(&fs) == sizeof(data));
+    data[0] = 0x35;
+    assert(!save_dol(&fs, slot, data, sizeof(data), true) && dol_size(&fs, slot) == sizeof(data));
+    // Other names work the same.
+    assert(!save_dol(&fs, "/other.dol", data, sizeof(data), false));
+    assert(!lfs_remove(&fs, "/other.dol"));
+    data[0] = 0x4e;
     assert(!lfs_unmount(&fs));
     unsigned char dol[512] = {0};
     dol[2] = dol[0x92] = 1;
@@ -204,6 +214,24 @@ int main(void)
     assert(payload && !memcmp(payload, dol, sizeof(dol)));
     free(payload);
     assert(!internal_set_key(KEY_X, NULL) && !internal_boot(KEY_X));
+    // START boots /swiss.dol without an assignment, and an assigned DOL first.
+    assert(!internal_boot(KEY_START));
+    assert(internal_keys(&map) && !map.legacy[KEY_START]);
+    dol[300] = 7;
+    assert(mount_flash());
+    put("/swiss.dol", dol, sizeof(dol));
+    assert(!lfs_unmount(&lfs));
+    dol[300] = 0;
+    payload = internal_boot(KEY_START);
+    assert(payload && ((unsigned char *)payload)[300] == 7);
+    free(payload);
+    assert(internal_keys(&map) && map.legacy[KEY_START] && !map.bindings[KEY_START][0]);
+    assert(!internal_set_key(KEY_START, "/apps/test.dol"));
+    payload = internal_boot(KEY_START);
+    assert(payload && !((unsigned char *)payload)[300]);
+    free(payload);
+    assert(!internal_delete("/swiss.dol"));
+    assert(!internal_set_key(KEY_START, NULL) && !internal_boot(KEY_START));
     assert(mount_flash());
     put("/apps/test.dol", data, sizeof(data));
     assert(!lfs_file_open(&lfs, &file, "/KunaiLoader.dol", LFS_O_RDONLY));

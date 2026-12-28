@@ -56,31 +56,6 @@ fail:
     return "Flash write or verification failed.";
 }
 
-long start_size(lfs_t *fs)
-{
-    struct lfs_info info;
-    int err = lfs_stat(fs, "swiss.dol", &info);
-    if (err == LFS_ERR_NOENT)
-        return 0;
-    return err || info.type != LFS_TYPE_REG ? -1 : (long)info.size;
-}
-
-const char *save_start(lfs_t *fs, const void *data, size_t size, bool remove_old)
-{
-    if (start_size(fs) < 0)
-        return "Cannot inspect the START slot.";
-    // Left over from an interrupted write. Nothing else uses this name.
-    int err = lfs_remove(fs, "package.tmp");
-    if (err && err != LFS_ERR_NOENT)
-        return "Cannot clear the staging file.";
-    if (remove_old) {
-        err = lfs_remove(fs, "swiss.dol");
-        if (err && err != LFS_ERR_NOENT)
-            return "Cannot remove the old START DOL.";
-    }
-    return stage_verified(fs, data, size, "package.tmp", "swiss.dol");
-}
-
 // A read failure must never be treated as a different installed version.
 static int compare_image(lfs_t *fs, const char *path, size_t start, const unsigned char *data,
                          size_t size)
@@ -98,6 +73,31 @@ static int compare_image(lfs_t *fs, const char *path, size_t start, const unsign
             match = 0;
     }
     return lfs_file_close(fs, &file) ? -1 : match;
+}
+
+long dol_size(lfs_t *fs, const char *path)
+{
+    struct lfs_info info;
+    int err = lfs_stat(fs, path, &info);
+    if (err == LFS_ERR_NOENT)
+        return 0;
+    return err || info.type != LFS_TYPE_REG ? -1 : (long)info.size;
+}
+
+const char *save_dol(lfs_t *fs, const char *path, const void *data, size_t size, bool remove_old)
+{
+    long old = dol_size(fs, path);
+    if (old < 0)
+        return "Cannot inspect the file in internal flash.";
+    if (old == (long)size && compare_image(fs, path, 0, data, size) == 1)
+        return NULL;
+    // Left over from an interrupted write. Nothing else uses this name.
+    int err = lfs_remove(fs, "package.tmp");
+    if (err && err != LFS_ERR_NOENT)
+        return "Cannot clear the staging file.";
+    if (remove_old && old && lfs_remove(fs, path))
+        return "Cannot remove the old DOL.";
+    return stage_verified(fs, data, size, "package.tmp", path);
 }
 
 const char *flash_loader(lfs_t *fs, const void *data, size_t size, bool install)

@@ -31,6 +31,7 @@ void *__myArena1Lo = __Arena1Lo;
 void *__myArena1Hi = __Arena1Hi;
 
 static const u16 buttons_for_key[KEY_COUNT] = {
+    [KEY_START] = PAD_BUTTON_START,
     [KEY_A] = PAD_BUTTON_A,   [KEY_B] = PAD_BUTTON_B,       [KEY_X] = PAD_BUTTON_X,
     [KEY_Y] = PAD_BUTTON_Y,   [KEY_LEFT] = PAD_BUTTON_LEFT, [KEY_RIGHT] = PAD_BUTTON_RIGHT,
     [KEY_UP] = PAD_BUTTON_UP,
@@ -142,20 +143,9 @@ static void *draw_menu(void)
 // Use the SD-only interfaces so the memory card remains available.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-static void *find_payload(u16 buttons)
+static void *find_key(unsigned key)
 {
-    unsigned key = KEY_DEFAULT;
-    for (unsigned i = 1; i < KEY_COUNT; ++i) {
-        if (buttons & buttons_for_key[i]) {
-            key = i;
-            break;
-        }
-    }
-    void *dol = buttons & PAD_BUTTON_START ? internal_load("/swiss.dol") : NULL;
-    if (!dol && key == KEY_DEFAULT && !(buttons & PAD_BUTTON_START))
-        dol = try_default_ipl();
-    if (!dol)
-        dol = internal_boot(key);
+    void *dol = internal_boot(key);
     if (!dol)
         dol = load_boot(&__io_gcsdb, key);
     if (!dol)
@@ -166,6 +156,24 @@ static void *find_payload(u16 buttons)
         dol = load_boot(&mmce_a, key);
     if (!dol)
         dol = load_boot(&__io_gcsd2, key);
+    return dol;
+}
+
+static void *find_payload(u16 buttons)
+{
+    unsigned key = KEY_DEFAULT;
+    for (unsigned i = 1; i < KEY_COUNT; ++i) {
+        if (buttons & buttons_for_key[i]) {
+            key = i;
+            break;
+        }
+    }
+    void *dol = key == KEY_DEFAULT ? try_default_ipl() : NULL;
+    if (!dol)
+        dol = find_key(key);
+    // Without a START DOL, START boots the default DOL and skips the IPL.
+    if (!dol && key == KEY_START)
+        dol = find_key(KEY_DEFAULT);
     return dol;
 }
 

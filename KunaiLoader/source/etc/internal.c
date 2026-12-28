@@ -100,6 +100,8 @@ bool internal_keys(KeyMap *map)
     bool ok = true;
     for (unsigned i = 0; i < KEY_COUNT && ok; ++i)
         ok = binding(i, map->bindings[i]);
+    // START also boots /swiss.dol, which needs no assignment.
+    map->legacy[KEY_START] = ok && read_dol(boot_keys[KEY_START].fallback, NULL);
     lfs_unmount(&lfs);
     return ok;
 }
@@ -130,6 +132,8 @@ void *internal_boot(unsigned key)
     if (key < KEY_COUNT && mount_flash()) {
         if (binding(key, path))
             read_dol(path, &payload);
+        if (!payload && key == KEY_START)
+            read_dol(boot_keys[key].fallback, &payload);
         lfs_unmount(&lfs);
     }
     return payload;

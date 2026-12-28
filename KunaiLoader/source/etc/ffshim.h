@@ -13,7 +13,7 @@ const char *save_bundle(DISC_INTERFACE *device, const char *path, const Bundle *
 
 extern DISC_INTERFACE mmce_write_a, mmce_write_b;
 
-enum { KEY_DEFAULT, KEY_A, KEY_B, KEY_X, KEY_Y, KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_COUNT };
+enum { KEY_DEFAULT, KEY_START, KEY_A, KEY_B, KEY_X, KEY_Y, KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_COUNT };
 typedef struct {
     const char *label, *fallback, *config;
 } BootKey;

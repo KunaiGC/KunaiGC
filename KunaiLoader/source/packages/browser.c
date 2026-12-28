@@ -1,6 +1,7 @@
 #include "../ui.h"
 #include "catalog.h"
 #include "storage_menu.h"
+#include "../etc/detect.h"
 #include "../etc/ipl_boot.h"
 #include "../etc/netmon.h"
 #include "../etc/update.h"
@@ -92,6 +93,44 @@ static const Storage devices[] = {
 };
 #pragma GCC diagnostic pop
 #define DEVICES (sizeof(devices) / sizeof(devices[0]))
+_Static_assert(DEVICES == PORTS, "One device per detected port, in this order");
+
+// The connected cards in list order. Returns how many there are.
+static unsigned connected_cards(unsigned ports, const Storage **cards)
+{
+    unsigned n = 0;
+    for (unsigned i = 0; i < DEVICES; ++i)
+        if (ports & 1u << i)
+            cards[n++] = &devices[i];
+    return n;
+}
+
+static unsigned shown_ports, found_ports;
+
+static bool ports_changed(void) { return (found_ports = detect_poll()) != shown_ports; }
+
+// Wait for a button on a device list whose cards start at row fixed. Returns 0
+// when a card was connected or removed. The cursor stays on its device.
+static u16 wait_devices(unsigned *ports, unsigned fixed, unsigned *pos)
+{
+    shown_ports = *ports;
+    u16 keys = ui_wait_until(ports_changed);
+    if (keys)
+        return keys;
+    if (*pos >= fixed) {
+        unsigned port = 0, row = *pos - fixed;
+        for (; port < DEVICES; ++port)
+            if (*ports & 1u << port && !row--)
+                break;
+        unsigned before = port < DEVICES ? found_ports & ((1u << port) - 1) : 0;
+        unsigned count = fixed + __builtin_popcount(found_ports);
+        *pos = fixed + __builtin_popcount(before);
+        if (*pos >= count)
+            *pos = count ? count - 1 : 0;
+    }
+    *ports = found_ports;
+    return 0;
+}
 
 _Static_assert(LIST_ROWS / 2 >= UI_PAGE, "A listing must cover the visible rows");
 const Storage *card_named(const char *name)
@@ -270,137 +309,74 @@ bool select_backup(const Storage *device, BootPath path, size_t size)
     return pick_file(device, path, PICK_LAUNCH, size);
 }
 
-const Storage *select_card(const char *title, bool writing)
+static const Storage *choose_card(const char *title, const char *hint)
 {
-    unsigned pos = 0;
+    unsigned pos = 0, ports = detect_all();
     for (;;) {
-        ui_page(title, "Choose a device");
-        for (unsigned i = 0; i < DEVICES; ++i)
-            ui_item(i, i == pos, CARD, devices[i].name, "");
-        ui_hint(0, writing ? "MMCE writes temporarily need exclusive access."
-                           : "Choose the card containing your file.");
-        ui_controls("Choose", "Back", NAV_MOVE);
-        u16 keys = ui_wait();
+        const Storage *cards[DEVICES];
+        const unsigned count = connected_cards(ports, cards);
+        ui_page(title, count ? "Choose a device" : "No card found");
+        for (unsigned i = 0; i < count; ++i)
+            ui_item(i, i == pos, CARD, cards[i]->name, "");
+        ui_hint(0, count ? hint : "Insert an SD card or MMCE device.");
+        ui_controls(count ? "Choose" : "", "Back", ui_nav(count));
+        u16 keys = wait_devices(&ports, 0, &pos);
         if (keys & PAD_BUTTON_B)
             return NULL;
-        pos = ui_move(pos, DEVICES, keys);
-        if (keys & PAD_BUTTON_A)
-            return devices + pos;
+        pos = ui_move(pos, count, keys);
+        if (count && (keys & PAD_BUTTON_A))
+            return cards[pos];
     }
 }
 
-static long read_start_size(void)
+const Storage *select_card(const char *title, bool writing)
 {
-    if (!mount_flash())
-        return -1;
-    long size = start_size(&lfs);
-    lfs_unmount(&lfs);
-    return size;
+    return choose_card(title, writing ? "MMCE writes temporarily need exclusive access."
+                                      : "Choose the card containing your .bin file.");
 }
 
-// Write the START DOL, replacing an old one after confirmation. Returns false
-// if the user backs out, else sets error (NULL on success).
-static bool install_start(const char *name, const void *data, size_t size, const char **error)
-{
-    long old = -1;
-    bool keep = false, fits = false;
-    if (mount_flash()) {
-        old = start_size(&lfs);
-        keep = flash_fits(&lfs, size, 0);
-        fits = keep || (old > 0 && flash_fits(&lfs, size, old));
-        lfs_unmount(&lfs);
-    }
-    *error = old < 0 ? "Cannot access internal flash."
-             : !fits ? "Insufficient internal flash space."
-                     : NULL;
-    if (*error)
-        return true;
-    char detail[512];
-    snprintf(detail, sizeof(detail), "%s\n%u KiB\n\n%s\nKeep power on while it is written.", name,
-             (unsigned)((size + 1023) / 1024),
-             !old   ? "Hold START at power-on to boot it."
-             : keep ? "The current START DOL is replaced after the new one is verified."
-                    : "There is no room for both, so the current START DOL is removed first. "
-                      "A failed write then leaves the slot empty.");
-    if (!confirm(old ? "Replace START DOL?" : "Install START DOL?", detail))
-        return false;
-    ui_busy("Writing START DOL", "Keep power on.");
-    if (mount_flash()) {
-        *error = save_start(&lfs, data, size, !keep);
-        lfs_unmount(&lfs);
-    } else {
-        *error = "Cannot access internal flash.";
-    }
-    refresh_flash();
-    return true;
-}
+static bool copy_to_flash(const Storage *card, const char *path, unsigned key);
 
-static void install_start_from_card(void)
+// Copy a DOL from a card to Kunai Flash without assigning a hotkey.
+static void add_dol(void)
 {
     const Storage *card;
-    BootPath path;
-    do {
-        card = select_card("Install START DOL", false);
-        if (!card)
-            return;
-    } while (!pick_dol(card, path, PICK_INSTALL));
-    ui_busy("Reading DOL", path);
-    size_t size;
-    void *data = load_selected(card->read, path, &size);
-    if (!data) {
-        message("Cannot read this DOL or its header is invalid.");
-        return;
+    while ((card = choose_card("Copy a DOL to flash", "Choose the card containing the DOL."))) {
+        BootPath path;
+        while (pick_dol(card, path, PICK_INSTALL)) {
+            if (copy_to_flash(card, path, KEY_COUNT)) {
+                message("DOL copied to Kunai Flash.");
+                return;
+            }
+        }
     }
-    const char *error;
-    if (install_start(path, data, size, &error))
-        message(error ? error : "START DOL saved. Hold START at power-on to boot it.");
-    free(data);
 }
 
 void flash_manager(void)
 {
-    enum { START_DOL, DELETE, UPDATE, ROWS };
-    static const char *const hints[ROWS] = {
-        "Boots when START is held at power-on. Stored as /swiss.dol.",
-        "Browse internal flash. KunaiLoader.dol is protected.",
-        "Install this build as /KunaiLoader.dol on LittleFS."};
     unsigned pos = 0;
-    long start = read_start_size();
     for (;;) {
-        char value[24] = "Empty";
-        if (start < 0)
-            snprintf(value, sizeof(value), "Unavailable");
-        else if (start)
-            snprintf(value, sizeof(value), "%u KiB", (unsigned)((start + 1023) / 1024));
         ui_page("Kunai Flash Manager", "LittleFS");
-        ui_item(0, pos == START_DOL, BTN_START, "START DOL", value);
-        ui_item(1, pos == DELETE, FOLDER, "Delete a DOL", "");
-        ui_item(2, pos == UPDATE, CHIP, "FlashUpdater", "KunaiLoader");
-        ui_hint(0, hints[pos]);
-        bool removable = pos == START_DOL && start > 0;
-        if (removable)
-            ui_options("Remove", "", "");
-        ui_controls(pos != START_DOL ? "Open" : start > 0 ? "Replace" : "Install", "Back", NAV_MOVE);
+        ui_item(0, pos == 0, CARD, "Copy a DOL from a card", "");
+        ui_item(1, pos == 1, FOLDER, "Delete a DOL", "");
+        ui_item(2, pos == 2, CHIP, "FlashUpdater", "KunaiLoader");
+        ui_hint(0, pos == 0   ? "Add homebrew to Kunai Flash without a hotkey."
+                   : pos == 1 ? "Browse internal flash. KunaiLoader.dol is protected."
+                              : "Install this build as /KunaiLoader.dol on LittleFS.");
+        ui_controls("Open", "Back", NAV_MOVE);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B)
             return;
-        pos = ui_move(pos, ROWS, keys);
-        const char *error = NULL, *done = "DOL deleted.";
-        BootPath path = "/swiss.dol";
-        if (removable && (keys & PAD_BUTTON_X)) {
-            if (!confirm("Remove START DOL?",
-                         "START at power-on then has no DOL.\nHotkeys for /swiss.dol are cleared."))
-                continue;
-            ui_busy("Removing START DOL", "Keep power on.");
-            error = internal_delete(path);
-            done = "START DOL removed.";
-        } else if (!(keys & PAD_BUTTON_A)) {
+        pos = ui_move(pos, 3, keys);
+        if (!(keys & PAD_BUTTON_A))
             continue;
-        } else if (pos == START_DOL) {
-            install_start_from_card();
-            start = read_start_size();
+        const char *error;
+        if (pos == 0) {
+            add_dol();
             continue;
-        } else if (pos == DELETE) {
+        }
+        if (pos == 1) {
+            BootPath path;
             if (!pick_dol(&internal, path, PICK_DELETE))
                 continue;
             char detail[360];
@@ -424,11 +400,11 @@ void flash_manager(void)
                     "in place until verification succeeds. Keep power on throughout the update."))
                 continue;
             error = update_loader(true);
-            done = "KunaiLoader updated. Restart to use the installed build.";
         }
         refresh_flash();
-        message(error ? error : done);
-        start = read_start_size();
+        message(error ? error
+                : pos == 2 ? "KunaiLoader updated. Restart to use the installed build."
+                           : "DOL deleted.");
     }
 }
 
@@ -436,8 +412,8 @@ static const char *key_name(unsigned key)
 {
     static char name[32];
     snprintf(name, sizeof(name), "%s%s",
-             key == KEY_DEFAULT ? ""
-             : key <= KEY_Y     ? "Button "
+             key <= KEY_START ? ""
+             : key <= KEY_Y   ? "Button "
                                 : "D-pad ",
              boot_keys[key].label);
     return name;
@@ -457,11 +433,141 @@ static void show_keys(const KeyMap *map, const List *list, bool install)
                              : map->legacy[i]    ? filename(boot_keys[i].fallback)
                                                  : "Unassigned";
         static const Icon icons[KEY_COUNT] = {
-            [KEY_DEFAULT] = PLAY, [KEY_A] = BTN_A,      [KEY_B] = BTN_B,        [KEY_X] = BTN_X,
-            [KEY_Y] = BTN_Y,      [KEY_LEFT] = DP_LEFT, [KEY_RIGHT] = DP_RIGHT, [KEY_UP] = DP_UP};
+            [KEY_DEFAULT] = PLAY,    [KEY_START] = BTN_START, [KEY_A] = BTN_A,
+            [KEY_B] = BTN_B,         [KEY_X] = BTN_X,         [KEY_Y] = BTN_Y,
+            [KEY_LEFT] = DP_LEFT,    [KEY_RIGHT] = DP_RIGHT,  [KEY_UP] = DP_UP};
         ui_item(row - first, pos == row, icons[i], key_name(i), target);
     }
     ui_scrollbar(list, (unsigned)KEY_COUNT + install);
+}
+
+// Internal flash followed by the cards. Returns NULL for Back.
+static const Storage *pick_storage(const char *title, const char *flash_hint,
+                                   const char *card_hint, List *list)
+{
+    unsigned ports = detect_all();
+    for (;;) {
+        const Storage *cards[DEVICES];
+        const unsigned count = 1 + connected_cards(ports, cards);
+        ui_scroll(list, count, 0);
+        unsigned pos = list->pos, first = list->top;
+        ui_page(title, "Choose a device");
+        for (unsigned i = first; i < count && i < first + UI_PAGE; i++)
+            ui_item(i - first, pos == i, CARD, i ? cards[i - 1]->name : internal.name,
+                    i ? "" : "LittleFS");
+        ui_scrollbar(list, count);
+        ui_hint(0, pos ? card_hint : flash_hint);
+        if (count == 1)
+            ui_hint(1, "No card found. Insert one to list it here.");
+        ui_controls("Open", "Back", ui_nav(count));
+        u16 keys = wait_devices(&ports, 1, &list->pos);
+        if (!keys)
+            continue; // The list changed
+        if (keys & PAD_BUTTON_B)
+            return NULL;
+        ui_scroll(list, count, keys);
+        if (keys & PAD_BUTTON_A)
+            return list->pos ? cards[list->pos - 1] : &internal;
+    }
+}
+
+// The flash file name for a DOL from a card. A package folder names its
+// boot.dol.
+static void flash_name(BootPath target, const char *source)
+{
+    const char *name = filename(source);
+    if (!strcasecmp(name, "boot.dol") && name - source > 1) {
+        const char *folder = name - 1;
+        while (folder > source && folder[-1] != '/')
+            --folder;
+        snprintf(target, sizeof(BootPath), "/%.*s.dol", (int)(name - 1 - folder), folder);
+    } else {
+        snprintf(target, sizeof(BootPath), "/%s", name);
+    }
+}
+
+// Write a DOL to Kunai Flash after confirmation and assign it to key, or to
+// none with KEY_COUNT. Returns false if the user backs out, else sets error
+// (NULL on success).
+static bool install_flash(const char *target, const void *data, size_t size, unsigned key,
+                          const char **error)
+{
+    if (!strcasecmp(target, "/KunaiLoader.dol")) {
+        *error = "This name belongs to the loader. Rename the DOL.";
+        return true;
+    }
+    long old = -1;
+    bool keep = false, fits = false;
+    if (mount_flash()) {
+        old = dol_size(&lfs, target);
+        keep = flash_fits(&lfs, size, 0);
+        fits = keep || (old > 0 && flash_fits(&lfs, size, old));
+        lfs_unmount(&lfs);
+    }
+    *error = old < 0 ? "Cannot access internal flash."
+             : !fits ? "Insufficient internal flash space. Delete a DOL in the Flash Manager."
+                     : NULL;
+    if (*error)
+        return true;
+    char detail[512], hotkey[48] = "";
+    if (key < KEY_COUNT)
+        snprintf(hotkey, sizeof(hotkey), "Hotkey\t%s\n\n", key_name(key));
+    snprintf(detail, sizeof(detail), "%s%s\n%u KiB\n\n%sKeep power on while it is written.", hotkey,
+             target, (unsigned)((size + 1023) / 1024),
+             !old   ? ""
+             : keep ? "Replaces the file of this name.\n"
+                    : "No room for both: the old file is removed first.\n");
+    if (!confirm("Install to Kunai Flash?", detail))
+        return false;
+    ui_busy("Writing internal flash", "Keep power on.");
+    if (mount_flash()) {
+        *error = save_dol(&lfs, target, data, size, !keep);
+        lfs_unmount(&lfs);
+    } else {
+        *error = "Cannot access internal flash.";
+    }
+    if (!*error && key < KEY_COUNT)
+        *error = internal_set_key(key, target);
+    refresh_flash();
+    return true;
+}
+
+// Choose the DOL for a hotkey. Kunai Flash also takes one from a card, which
+// is copied over. Returns where the DOL is, or NULL for Back.
+static const Storage *pick_source(const Storage *device, unsigned key, BootPath path)
+{
+    if (device != &internal)
+        return pick_dol(device, path, PICK_ASSIGN) ? device : NULL;
+    char title[32];
+    snprintf(title, sizeof(title), "DOL for %s", key_name(key));
+    List list = {0};
+    const Storage *source;
+    do {
+        source = pick_storage(title, "Choose a DOL that is already in Kunai Flash.",
+                              "Copy a DOL from this card into Kunai Flash.", &list);
+    } while (source &&
+             !pick_dol(source, path, source == &internal ? PICK_ASSIGN : PICK_INSTALL));
+    return source;
+}
+
+// Returns whether the DOL is in Kunai Flash now.
+static bool copy_to_flash(const Storage *card, const char *path, unsigned key)
+{
+    ui_busy("Reading DOL", path);
+    size_t size;
+    void *data = load_selected(card->read, path, &size);
+    if (!data) {
+        message("Cannot read this DOL or its header is invalid.");
+        return false;
+    }
+    BootPath target;
+    flash_name(target, path);
+    const char *error = NULL;
+    bool confirmed = install_flash(target, data, size, key, &error);
+    free(data);
+    if (error)
+        message(error);
+    return confirmed && !error;
 }
 
 static void edit_keys(const Storage *device)
@@ -479,7 +585,9 @@ static void edit_keys(const Storage *device)
         reload = false;
         ui_page("Boot hotkeys", device->name);
         show_keys(&map, &list, false);
-        const char *fallback = flash ? "Use external boot order" : boot_keys[pos].fallback;
+        const char *fallback = !flash              ? boot_keys[pos].fallback
+                               : map.legacy[pos] ? boot_keys[pos].fallback
+                                                 : "Use external boot order";
         ui_hint(0, map.bindings[pos][0] ? map.bindings[pos] : fallback);
         if (map.bindings[pos][0])
             ui_options("Restore original lookup", "", "");
@@ -491,10 +599,16 @@ static void edit_keys(const Storage *device)
         pos = list.pos;
         BootPath path;
         bool clear = keys & PAD_BUTTON_X;
+        const Storage *source = device;
         if (clear) {
             if (!map.bindings[pos][0])
                 continue;
-        } else if (!(keys & PAD_BUTTON_A) || !pick_dol(device, path, PICK_ASSIGN)) {
+        } else if (!(keys & PAD_BUTTON_A) || !(source = pick_source(device, pos, path))) {
+            continue;
+        }
+        if (source != device) {
+            copy_to_flash(source, path, pos);
+            reload = true;
             continue;
         }
         char summary[320];
@@ -515,26 +629,15 @@ static void edit_keys(const Storage *device)
 
 static void *device_menu(bool launch)
 {
+    const char *once = "Browse folders and launch a DOL once.";
     List list = {0};
     for (;;) {
-        unsigned pos = list.pos, first = list.top;
-        ui_page(launch ? "Launch homebrew" : "Boot hotkeys", "Choose a device");
-        for (unsigned i = first; i <= DEVICES && i < first + UI_PAGE; i++)
-            ui_item(i - first, pos == i, CARD, i ? devices[i - 1].name : internal.name,
-                    i ? "" : "LittleFS");
-        ui_scrollbar(&list, DEVICES + 1);
-        ui_hint(0, launch ? "Browse folders and launch a DOL once."
-                   : pos  ? "Assignments are stored on the selected card."
-                          : "Internal assignments take priority over SD and MMCE.");
-        ui_controls("Open", "Back", ui_nav(DEVICES + 1));
-        u16 keys = ui_wait();
-        if (keys & PAD_BUTTON_B)
+        const Storage *device = pick_storage(
+            launch ? "Launch homebrew" : "Boot hotkeys",
+            launch ? once : "Internal assignments take priority over SD and MMCE.",
+            launch ? once : "Assignments are stored on the selected card.", &list);
+        if (!device)
             return NULL;
-        ui_scroll(&list, DEVICES + 1, keys);
-        pos = list.pos;
-        if (!(keys & PAD_BUTTON_A))
-            continue;
-        const Storage *device = pos ? &devices[pos - 1] : &internal;
         if (!launch) {
             edit_keys(device);
             continue;
@@ -557,17 +660,20 @@ static const char *assign_install(const Storage *device, const char *name, const
                                   const Bundle *bundle, bool *cancel)
 {
     *cancel = false;
+    bool flash = device == &internal;
     KeyMap map;
-    if (!read_keys(device->read, &map))
+    if (!(flash ? internal_keys(&map) : read_keys(device->read, &map)))
         return "Cannot read device.";
+    // Kunai Flash takes the DOL alone, at the top level.
+    const char *folder = flash ? "/" : "/KUNAIGC/apps/";
     BootPath managed;
-    snprintf(managed, sizeof(managed), "/KUNAIGC/apps/%.100s.dol", slug ? slug : name);
+    snprintf(managed, sizeof(managed), "%s%.100s.dol", folder, slug ? slug : name);
     if (!slug) {
-        for (char *p = managed + strlen("/KUNAIGC/apps/"); *p; ++p)
+        for (char *p = managed + strlen(folder); *p; ++p)
             if (strchr("/\\:*?\"<>|", *p))
                 *p = '_';
     }
-    const char *original = bundle->files[0].path;
+    const char *original = flash ? "" : bundle->files[0].path;
     bool use_original = !strncmp(original, "/apps/", 6);
     bool dol_only = false;
     List list = {0};
@@ -577,7 +683,7 @@ static const char *assign_install(const Storage *device, const char *name, const
         show_keys(&map, &list, true);
         ui_hint(0, target);
         ui_options(*original ? "Change path" : "",
-                   bundle->count > 1 ? (dol_only ? "DOL only" : "Full package") : "",
+                   !flash && bundle->count > 1 ? (dol_only ? "DOL only" : "Full package") : "",
                    device->read != device->write ? "Exclusive MMCE write" : "");
         ui_controls("Install", "Back", ui_nav(KEY_COUNT + 1));
         u16 keys = ui_wait();
@@ -590,13 +696,19 @@ static const char *assign_install(const Storage *device, const char *name, const
             use_original = !use_original;
             continue;
         }
-        if ((keys & PAD_BUTTON_Y) && bundle->count > 1) {
+        if ((keys & PAD_BUTTON_Y) && !flash && bundle->count > 1) {
             dol_only = !dol_only;
             continue;
         }
         if (!(keys & PAD_BUTTON_A))
             continue;
         unsigned key = row_key(list.pos, true);
+        if (flash) {
+            const char *error;
+            if (!install_flash(target, bundle->files[0].data, bundle->files[0].size, key, &error))
+                continue;
+            return error;
+        }
         char summary[512];
         snprintf(summary, sizeof(summary), "Device\t%s\nHotkey\t%s\n\n%s\n\n%s%s%s", device->name,
                  key < KEY_COUNT ? key_name(key) : "None", target,
@@ -630,21 +742,19 @@ static void companions(const Bundle *bundle)
 
 static bool choose_destination(const char *name, const char *slug, const Bundle *bundle)
 {
-    const InstallFile *boot = bundle->files;
     List list = {0};
-    const unsigned count = DEVICES + 2;
+    unsigned ports = detect_all();
     for (;;) {
+        const Storage *cards[DEVICES];
+        const unsigned count = 2 + connected_cards(ports, cards);
+        ui_scroll(&list, count, 0);
         unsigned pos = list.pos, first = list.top;
         ui_page("Install or launch", name);
         for (unsigned i = first; i < count && i < first + UI_PAGE; i++) {
             const char *label = !i       ? "Launch from RAM"
                                 : i == 1 ? "Internal Flash (LittleFS)"
-                                         : devices[i - 2].name;
-            ui_item(i - first, i == pos,
-                    i == 1 ? BTN_START
-                    : i    ? CARD
-                           : PLAY,
-                    label, i == 1 ? "START  swiss.dol" : "");
+                                         : cards[i - 2]->name;
+            ui_item(i - first, i == pos, i ? CARD : PLAY, label, "");
         }
         ui_scrollbar(&list, count);
         char info[96];
@@ -653,12 +763,14 @@ static bool choose_destination(const char *name, const char *slug, const Bundle 
         if (bundle->count > 1) {
             unsigned files = bundle->count - 1;
             snprintf(info, sizeof(info), "View %u companion file%s", files, files == 1 ? "" : "s");
-            ui_options(info, "", "RAM and START use the DOL only.");
+            ui_options(info, "", "RAM and Internal Flash use the DOL only.");
         } else {
             ui_hint(1, "Existing files are kept.");
         }
         ui_controls("Choose", "Discard", ui_nav(count));
-        u16 keys = ui_wait();
+        u16 keys = wait_devices(&ports, 2, &list.pos);
+        if (!keys)
+            continue; // The list changed
         if (keys & PAD_BUTTON_B)
             return false;
         ui_scroll(&list, count, keys);
@@ -671,16 +783,11 @@ static bool choose_destination(const char *name, const char *slug, const Bundle 
             continue;
         if (pos == 0)
             return true;
-        const char *error;
-        if (pos == 1) {
-            if (!install_start(name, boot->data, boot->size, &error))
-                continue;
-        } else {
-            bool cancel;
-            error = assign_install(&devices[pos - 2], name, slug, bundle, &cancel);
-            if (cancel)
-                continue;
-        }
+        bool cancel;
+        const char *error = assign_install(pos == 1 ? &internal : cards[pos - 2], name, slug,
+                                           bundle, &cancel);
+        if (cancel)
+            continue;
         if (error) {
             message(error);
             continue;

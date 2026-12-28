@@ -70,6 +70,8 @@ void ui_busy(const char *title, const char *message);
 void ui_progress(const char *label, unsigned percent, const char *hint);
 void ui_present(void);
 u16 ui_wait(void);
+// Also returns 0 once changed() says that the screen is out of date.
+u16 ui_wait_until(bool (*changed)(void));
 u16 ui_held(void);
 unsigned ui_move(unsigned pos, unsigned count, u16 keys);
 // A list longer than the screen. Moving past the last visible row scrolls by

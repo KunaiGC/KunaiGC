@@ -377,6 +377,19 @@ int main(void)
     assert(payload && !memcmp(payload, disk[4], 1024));
     free(payload);
     assert(!set_key(&sd, KEY_UP, NULL) && !load_boot(&sd, KEY_UP));
+    // START boots /swiss.dol on a card unless another DOL is assigned.
+    assert(!load_boot(&sd, KEY_START));
+    unsigned char swiss[512] = {0};
+    make_dol(swiss);
+    swiss[300] = 7;
+    assert(!save_fat(&sd, "/swiss.dol", swiss, sizeof(swiss)));
+    payload = load_boot(&sd, KEY_START);
+    assert(payload && !memcmp(payload, swiss, sizeof(swiss)));
+    free(payload);
+    assert(!set_key(&sd, KEY_START, "/a.dol"));
+    payload = load_boot(&sd, KEY_START);
+    assert(payload && !memcmp(payload, disk[4], 1024));
+    free(payload);
     test_hotkeys();
     puts("MMCE and FatFs storage tests passed");
 }

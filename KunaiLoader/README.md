@@ -43,7 +43,7 @@ Hold a button as you power on. All four controller ports work.
 | --- | --- |
 | <kbd>Z</kbd> | Open the menu or leave the USB Gecko wait screen. |
 | <kbd>A</kbd> <kbd>B</kbd> <kbd>X</kbd> <kbd>Y</kbd> <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> | Launch the DOL assigned to that button. |
-| <kbd>START</kbd> | Try `/swiss.dol` on Kunai Flash and skip the default IPL. |
+| <kbd>START</kbd> | Boot the START assignment, by default `/swiss.dol`, and skip the default IPL. |
 | <kbd>↓</kbd> | Pause before launching. Release to continue. |
 | <kbd>L</kbd> | Force interlaced video for this boot. Combine with <kbd>Z</kbd> to open the menu. |
 | No button | Try the default IPL, then the **Default** DOL assignment. |
@@ -70,14 +70,14 @@ resumes normal boot.
 
 | Menu | What you can do |
 | --- | --- |
-| **Launch** | Browse a device and run a DOL once. |
+| **Launch** | Browse a [connected device](docs/storage.md#connected-devices) and run a DOL once. |
 | **[Download packages](#download-packages)** | Try homebrew from RAM or install it to a device. |
-| **[Boot hotkeys](docs/storage.md#assign-boot-hotkeys)** | Choose a device, button and DOL. Confirm with <kbd>START</kbd> or reset a binding with <kbd>X</kbd>. |
-| **[Flash Manager](docs/storage.md#kunai-flash-manager)** | Install the START DOL from a card, delete internal DOLs or update KunaiLoader. |
+| **[Boot hotkeys](docs/storage.md#assign-boot-hotkeys)** | Choose a device, button and DOL, including what <kbd>START</kbd> boots. Confirm with <kbd>START</kbd> or reset a binding with <kbd>X</kbd>. |
+| **[Flash Manager](docs/storage.md#kunai-flash-manager)** | Copy DOLs from a card to Kunai Flash, delete them or update KunaiLoader. |
 | **[System Tools](docs/system-tools.md)** | Choose a [theme color](docs/system-tools.md#theme-color), manage IPL images and SRAM, or inspect hardware. |
 
 The **Default Boot** panel previews the verified IPL or first valid default DOL. It excludes
-USB uploads and the START slot. The header shows free and total LittleFS space.
+USB uploads and the START button. The header shows free and total LittleFS space.
 The bar tracks used space and switches to the warning color at 90%.
 
 ## Download packages
@@ -98,7 +98,7 @@ verified, press <kbd>X</kbd> to inspect companion files or choose a destination.
 | --- | --- |
 | **Launch from RAM** | Run once without saving. |
 | **SD or MMCE** | Install the package and optionally assign a button or make it the default. |
-| **Internal Flash** | Save the DOL alone as `/swiss.dol` in the START slot, regardless of the app name. |
+| **Internal Flash** | Save the DOL alone and optionally assign a button, as on a card. |
 
 > [!IMPORTANT]
 > MMCE writes temporarily pause memory card emulation. Keep the device inserted

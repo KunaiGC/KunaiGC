@@ -72,6 +72,7 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff)
 
 const BootKey boot_keys[KEY_COUNT] = {
     [KEY_DEFAULT] = {"Default", "/KUNAIGC/ipl.dol", "/KUNAIGC/default.key"},
+    [KEY_START] = {"START", "/swiss.dol", "/KUNAIGC/start.key"},
     [KEY_A] = {"A", "/a.dol", "/KUNAIGC/a.key"},
     [KEY_B] = {"B", "/b.dol", "/KUNAIGC/b.key"},
     [KEY_X] = {"X", "/x.dol", "/KUNAIGC/x.key"},

@@ -11,6 +11,8 @@ void netmon_start(void);
 NetState netmon_poll(void);
 // Latest known state, for drawing.
 bool netmon_online(void);
+// Whether starting the adapter blocks EXI channel 0 right now.
+bool netmon_busy(void);
 // Wait until the adapter no longer blocks EXI channel 0. Call before using
 // the Kunai flash, SRAM, ROM or a card.
 void netmon_settle(void);

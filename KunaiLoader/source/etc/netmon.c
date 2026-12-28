@@ -233,9 +233,11 @@ NetState netmon_poll(void)
 
 bool netmon_online(void) { return online; }
 
+bool netmon_busy(void) { return phase == CONFIG && !netif_default; }
+
 void netmon_settle(void)
 {
-    if (phase != CONFIG || netif_default)
+    if (!netmon_busy())
         return;
     // libogc2 holds the channel for 5 s while a Broadband Adapter starts.
     ui_busy("Network adapter", "Starting. This takes a few seconds...");

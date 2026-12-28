@@ -725,7 +725,7 @@ u16 ui_held(void)
     return keys;
 }
 
-u16 ui_wait(void)
+u16 ui_wait_until(bool (*changed)(void))
 {
     ui_present();
     u16 keys = 0;
@@ -745,9 +745,11 @@ u16 ui_wait(void)
             draw_network();
             ui_present();
         }
-    } while (!keys);
+    } while (!keys && !(changed && changed()));
     return keys;
 }
+
+u16 ui_wait(void) { return ui_wait_until(NULL); }
 
 unsigned ui_move(unsigned pos, unsigned count, u16 keys)
 {
