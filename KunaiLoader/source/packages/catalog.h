@@ -24,7 +24,13 @@ void *package_browser(void);
 struct lfs;
 const char *stage_verified(struct lfs *fs, const void *data, size_t size, const char *temp,
                            const char *target);
-const char *save_start(struct lfs *fs, const void *data, size_t size);
+// Bytes of the START DOL, 0 if the slot is empty, -1 if it cannot be read.
+long start_size(struct lfs *fs);
+// Whether a staged write of size bytes fits once reclaim bytes are freed.
+bool flash_fits(struct lfs *fs, size_t size, size_t reclaim);
+// Replaces an old START DOL only after verification, unless remove_old gives
+// that up to make room.
+const char *save_start(struct lfs *fs, const void *data, size_t size, bool remove_old);
 void hotkey_menu(void);
 void *launch_menu(void);
 const char *flash_loader(struct lfs *fs, const void *data, size_t size, bool install);

@@ -73,7 +73,7 @@ resumes normal boot.
 | **Launch** | Browse a device and run a DOL once. |
 | **[Download packages](#download-packages)** | Try homebrew from RAM or install it to a device. |
 | **[Boot hotkeys](docs/storage.md#assign-boot-hotkeys)** | Choose a device, button and DOL. Confirm with <kbd>START</kbd> or reset a binding with <kbd>X</kbd>. |
-| **[Flash Manager](docs/storage.md#kunai-flash-manager)** | Delete internal DOLs, clear the START slot or update KunaiLoader. |
+| **[Flash Manager](docs/storage.md#kunai-flash-manager)** | Install the START DOL from a card, delete internal DOLs or update KunaiLoader. |
 | **[System Tools](docs/system-tools.md)** | Choose a [theme color](docs/system-tools.md#theme-color), manage IPL images and SRAM, or inspect hardware. |
 
 The **Default Boot** panel previews the verified IPL or first valid default DOL. It excludes

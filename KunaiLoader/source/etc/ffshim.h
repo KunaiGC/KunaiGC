@@ -38,7 +38,8 @@ const char *set_key(DISC_INTERFACE *device, unsigned key, const char *path);
 const char *install_key(DISC_INTERFACE *device, const char *path, const Bundle *bundle,
                         unsigned key, bool dol_only);
 
-void *load_selected(DISC_INTERFACE *device, const char *path);
+// A validated DOL from any path. size is optional.
+void *load_selected(DISC_INTERFACE *device, const char *path, size_t *size);
 bool default_path(DISC_INTERFACE *device, BootPath path);
 const char *boot_preview(BootPath app);
 bool valid_dol_path(const char *path);

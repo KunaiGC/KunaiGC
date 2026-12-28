@@ -92,10 +92,15 @@ bool list_files(DISC_INTERFACE *d, const char *dir, unsigned start, DolList *out
     assert(d == devices[4].read);
     return internal_list(dir, start, out);
 }
-void *load_selected(DISC_INTERFACE *d, const char *path)
+void *load_selected(DISC_INTERFACE *d, const char *path, size_t *size)
 {
     assert(d == devices[4].read);
-    return internal_load(path);
+    if (!size)
+        return internal_load(path);
+    // The START install frees what it read.
+    assert(!strcmp(path, "/Swiss.dol"));
+    *size = 1;
+    return malloc(1);
 }
 const char *set_key(DISC_INTERFACE *d, unsigned key, const char *path)
 {
@@ -112,10 +117,24 @@ int lfs_unmount(lfs_t *fs)
     assert(fs == &lfs);
     return 0;
 }
-const char *save_start(lfs_t *fs, const void *data, size_t size)
+// The START slot: its size, and whether a new DOL fits beside or instead of it.
+static long start_bytes;
+static bool fits_beside = true, fits_instead = true, removed_old;
+long start_size(lfs_t *fs)
 {
-    assert(fs == &lfs && data == &payload && size == 1);
+    assert(fs == &lfs);
+    return start_bytes;
+}
+bool flash_fits(lfs_t *fs, size_t size, size_t reclaim)
+{
+    assert(fs == &lfs && size == 1);
+    return reclaim ? fits_instead : fits_beside;
+}
+const char *save_start(lfs_t *fs, const void *data, size_t size, bool remove_old)
+{
+    assert(fs == &lfs && data && size == 1);
     ++flash_writes;
+    removed_old = remove_old;
     return NULL;
 }
 const char *install_key(DISC_INTERFACE *d, const char *path, const Bundle *b, unsigned key,
@@ -135,7 +154,7 @@ int internal_theme(void)
 int internal_console(void) { return 0x202022; }
 const char *internal_delete(const char *path)
 {
-    assert(!strcmp(path, "/Swiss.dol"));
+    assert(!strcmp(path, "/Swiss.dol") || !strcmp(path, "/swiss.dol"));
     ++deletes;
     return NULL;
 }
@@ -144,6 +163,58 @@ const char *update_loader(bool install)
     updates += install;
     return NULL;
 }
+static void start_dol(void)
+{
+    // Card, DOL, confirmation, result message. B at the file list returns to
+    // the card list.
+    static const u16 install[] = {PAD_BUTTON_A, PAD_BUTTON_UP,    PAD_BUTTON_A,
+                                  PAD_BUTTON_A, PAD_BUTTON_START, PAD_BUTTON_B,
+                                  PAD_BUTTON_B, 0};
+    static const u16 back[] = {PAD_BUTTON_A, PAD_BUTTON_UP, PAD_BUTTON_A, PAD_BUTTON_B,
+                               PAD_BUTTON_B, PAD_BUTTON_B,  0};
+    static const u16 cancel[] = {PAD_BUTTON_A, PAD_BUTTON_UP, PAD_BUTTON_A, PAD_BUTTON_A,
+                                 PAD_BUTTON_B, PAD_BUTTON_B,  0};
+    flash_writes = 0;
+    script = back;
+    flash_manager();
+    assert(!flash_writes && !*script);
+    script = cancel;
+    flash_manager();
+    assert(!flash_writes && !*script);
+    script = install;
+    flash_manager();
+    assert(flash_writes == 1 && !removed_old && !*script);
+    // An occupied slot is replaced, keeping the old DOL while there is room.
+    start_bytes = 900 * 1024;
+    script = install;
+    flash_manager();
+    assert(flash_writes == 2 && !removed_old && !*script);
+    fits_beside = false;
+    script = install;
+    flash_manager();
+    assert(flash_writes == 3 && removed_old && !*script);
+    // Too large even alone: nothing is removed.
+    fits_instead = false;
+    script = (u16[]){PAD_BUTTON_A, PAD_BUTTON_UP, PAD_BUTTON_A, PAD_BUTTON_A,
+                     PAD_BUTTON_B, PAD_BUTTON_B,  0};
+    flash_manager();
+    assert(flash_writes == 3 && !*script);
+    fits_beside = fits_instead = true;
+    unsigned before = deletes;
+    script = (u16[]){PAD_BUTTON_X, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    flash_manager();
+    assert(deletes == before && !*script);
+    script = (u16[]){PAD_BUTTON_X, PAD_BUTTON_START, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    flash_manager();
+    assert(deletes == before + 1 && !*script);
+    start_bytes = 0;
+    // X does nothing on an empty slot.
+    script = (u16[]){PAD_BUTTON_X, PAD_BUTTON_B, 0};
+    flash_manager();
+    assert(deletes == before + 1 && !*script);
+    flash_writes = 0;
+}
+
 static void long_directory(void)
 {
     BootPath path;
@@ -199,19 +270,20 @@ int main(int argc, char **argv)
     ui_set_console(-1);
     refresh_flash();
     assert(ui_theme() == -1 && theme_reads == 1);
-    script = (u16[]){PAD_BUTTON_A, PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    script = (u16[]){PAD_BUTTON_DOWN, PAD_BUTTON_A, PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_B, 0};
     flash_manager();
     assert(!deletes && !*script);
-    script = (u16[]){PAD_BUTTON_A, PAD_BUTTON_A, PAD_BUTTON_START, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    script = (u16[]){PAD_BUTTON_DOWN,  PAD_BUTTON_A, PAD_BUTTON_A, PAD_BUTTON_START,
+                     PAD_BUTTON_B,     PAD_BUTTON_B, 0};
     flash_manager();
     assert(deletes == 1 && !*script);
-    script = (u16[]){PAD_BUTTON_DOWN, PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    script = (u16[]){PAD_BUTTON_UP, PAD_BUTTON_A, PAD_BUTTON_B, PAD_BUTTON_B, 0};
     flash_manager();
     assert(!updates && !*script);
-    script =
-        (u16[]){PAD_BUTTON_DOWN, PAD_BUTTON_A, PAD_BUTTON_START, PAD_BUTTON_B, PAD_BUTTON_B, 0};
+    script = (u16[]){PAD_BUTTON_UP, PAD_BUTTON_A, PAD_BUTTON_START, PAD_BUTTON_B, PAD_BUTTON_B, 0};
     flash_manager();
     assert(updates == 1 && !*script);
+    start_dol();
     if (argc == 2 && !strcmp(argv[1], "--capture")) {
         capture_keys((List){2, 0}, "build/gui-buttons.yuv");
         capture_keys((List){6, 4}, "build/gui-directions.yuv");

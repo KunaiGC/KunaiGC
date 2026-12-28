@@ -177,7 +177,7 @@ void refresh_flash(void)
         ui_flash(0, 0);
 }
 
-typedef enum { PICK_ASSIGN, PICK_LAUNCH, PICK_DELETE } PickAction;
+typedef enum { PICK_ASSIGN, PICK_LAUNCH, PICK_DELETE, PICK_INSTALL } PickAction;
 
 static bool pick_file(const Storage *device, BootPath path, PickAction action, size_t bin_size)
 {
@@ -230,6 +230,7 @@ static bool pick_file(const Storage *device, BootPath path, PickAction action, s
                     : bin_size              ? "Choose"
                     : action == PICK_DELETE ? "Delete"
                     : action == PICK_LAUNCH ? "Launch"
+                    : action == PICK_INSTALL ? "Install"
                                             : "Assign",
                     "Back", ui_nav(entries.total));
         u16 keys = ui_wait();
@@ -277,7 +278,7 @@ const Storage *select_card(const char *title, bool writing)
         for (unsigned i = 0; i < DEVICES; ++i)
             ui_item(i, i == pos, CARD, devices[i].name, "");
         ui_hint(0, writing ? "MMCE writes temporarily need exclusive access."
-                           : "Choose the card containing your .bin file.");
+                           : "Choose the card containing your file.");
         ui_controls("Choose", "Back", NAV_MOVE);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B)
@@ -288,25 +289,118 @@ const Storage *select_card(const char *title, bool writing)
     }
 }
 
+static long read_start_size(void)
+{
+    if (!mount_flash())
+        return -1;
+    long size = start_size(&lfs);
+    lfs_unmount(&lfs);
+    return size;
+}
+
+// Write the START DOL, replacing an old one after confirmation. Returns false
+// if the user backs out, else sets error (NULL on success).
+static bool install_start(const char *name, const void *data, size_t size, const char **error)
+{
+    long old = -1;
+    bool keep = false, fits = false;
+    if (mount_flash()) {
+        old = start_size(&lfs);
+        keep = flash_fits(&lfs, size, 0);
+        fits = keep || (old > 0 && flash_fits(&lfs, size, old));
+        lfs_unmount(&lfs);
+    }
+    *error = old < 0 ? "Cannot access internal flash."
+             : !fits ? "Insufficient internal flash space."
+                     : NULL;
+    if (*error)
+        return true;
+    char detail[512];
+    snprintf(detail, sizeof(detail), "%s\n%u KiB\n\n%s\nKeep power on while it is written.", name,
+             (unsigned)((size + 1023) / 1024),
+             !old   ? "Hold START at power-on to boot it."
+             : keep ? "The current START DOL is replaced after the new one is verified."
+                    : "There is no room for both, so the current START DOL is removed first. "
+                      "A failed write then leaves the slot empty.");
+    if (!confirm(old ? "Replace START DOL?" : "Install START DOL?", detail))
+        return false;
+    ui_busy("Writing START DOL", "Keep power on.");
+    if (mount_flash()) {
+        *error = save_start(&lfs, data, size, !keep);
+        lfs_unmount(&lfs);
+    } else {
+        *error = "Cannot access internal flash.";
+    }
+    refresh_flash();
+    return true;
+}
+
+static void install_start_from_card(void)
+{
+    const Storage *card;
+    BootPath path;
+    do {
+        card = select_card("Install START DOL", false);
+        if (!card)
+            return;
+    } while (!pick_dol(card, path, PICK_INSTALL));
+    ui_busy("Reading DOL", path);
+    size_t size;
+    void *data = load_selected(card->read, path, &size);
+    if (!data) {
+        message("Cannot read this DOL or its header is invalid.");
+        return;
+    }
+    const char *error;
+    if (install_start(path, data, size, &error))
+        message(error ? error : "START DOL saved. Hold START at power-on to boot it.");
+    free(data);
+}
+
 void flash_manager(void)
 {
+    enum { START_DOL, DELETE, UPDATE, ROWS };
+    static const char *const hints[ROWS] = {
+        "Boots when START is held at power-on. Stored as /swiss.dol.",
+        "Browse internal flash. KunaiLoader.dol is protected.",
+        "Install this build as /KunaiLoader.dol on LittleFS."};
     unsigned pos = 0;
+    long start = read_start_size();
     for (;;) {
+        char value[24] = "Empty";
+        if (start < 0)
+            snprintf(value, sizeof(value), "Unavailable");
+        else if (start)
+            snprintf(value, sizeof(value), "%u KiB", (unsigned)((start + 1023) / 1024));
         ui_page("Kunai Flash Manager", "LittleFS");
-        ui_item(0, pos == 0, FOLDER, "Delete a DOL", "");
-        ui_item(1, pos == 1, CHIP, "FlashUpdater", "KunaiLoader");
-        ui_hint(0, pos ? "Install this build as /KunaiLoader.dol on LittleFS."
-                       : "Browse internal flash. KunaiLoader.dol is protected.");
-        ui_controls("Open", "Back", NAV_MOVE);
+        ui_item(0, pos == START_DOL, BTN_START, "START DOL", value);
+        ui_item(1, pos == DELETE, FOLDER, "Delete a DOL", "");
+        ui_item(2, pos == UPDATE, CHIP, "FlashUpdater", "KunaiLoader");
+        ui_hint(0, hints[pos]);
+        bool removable = pos == START_DOL && start > 0;
+        if (removable)
+            ui_options("Remove", "", "");
+        ui_controls(pos != START_DOL ? "Open" : start > 0 ? "Replace" : "Install", "Back", NAV_MOVE);
         u16 keys = ui_wait();
         if (keys & PAD_BUTTON_B)
             return;
-        pos = ui_move(pos, 2, keys);
-        if (!(keys & PAD_BUTTON_A))
+        pos = ui_move(pos, ROWS, keys);
+        const char *error = NULL, *done = "DOL deleted.";
+        BootPath path = "/swiss.dol";
+        if (removable && (keys & PAD_BUTTON_X)) {
+            if (!confirm("Remove START DOL?",
+                         "START at power-on then has no DOL.\nHotkeys for /swiss.dol are cleared."))
+                continue;
+            ui_busy("Removing START DOL", "Keep power on.");
+            error = internal_delete(path);
+            done = "START DOL removed.";
+        } else if (!(keys & PAD_BUTTON_A)) {
             continue;
-        const char *error;
-        if (pos == 0) {
-            BootPath path;
+        } else if (pos == START_DOL) {
+            install_start_from_card();
+            start = read_start_size();
+            continue;
+        } else if (pos == DELETE) {
             if (!pick_dol(&internal, path, PICK_DELETE))
                 continue;
             char detail[360];
@@ -330,11 +424,11 @@ void flash_manager(void)
                     "in place until verification succeeds. Keep power on throughout the update."))
                 continue;
             error = update_loader(true);
+            done = "KunaiLoader updated. Restart to use the installed build.";
         }
         refresh_flash();
-        message(error ? error
-                : pos ? "KunaiLoader updated. Restart to use the installed build."
-                      : "DOL deleted.");
+        message(error ? error : done);
+        start = read_start_size();
     }
 }
 
@@ -449,7 +543,7 @@ static void *device_menu(bool launch)
         if (!pick_dol(device, path, PICK_LAUNCH))
             continue;
         ui_busy("Launching", path);
-        void *dol = device == &internal ? internal_load(path) : load_selected(device->read, path);
+        void *dol = device == &internal ? internal_load(path) : load_selected(device->read, path, NULL);
         if (dol)
             return dol;
         message("Cannot read this DOL or its header is invalid.");
@@ -579,16 +673,8 @@ static bool choose_destination(const char *name, const char *slug, const Bundle 
             return true;
         const char *error;
         if (pos == 1) {
-            if (!confirm("Write internal START slot?",
-                         "This can take several minutes.\nKeep power on until completion."))
+            if (!install_start(name, boot->data, boot->size, &error))
                 continue;
-            if (mount_flash()) {
-                error = save_start(&lfs, boot->data, boot->size);
-                lfs_unmount(&lfs);
-            } else {
-                error = "Cannot mount internal flash.";
-            }
-            refresh_flash();
         } else {
             bool cancel;
             error = assign_install(&devices[pos - 2], name, slug, bundle, &cancel);

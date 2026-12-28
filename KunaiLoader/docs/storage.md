@@ -60,6 +60,18 @@ allocated space and uses the theme’s warning color at 90% usage. Capacity excl
 recovery area. The display refreshes after flash operations. An unavailable
 filesystem is never formatted automatically.
 
+### START DOL
+
+**Flash Manager → START DOL** shows whether `/swiss.dol`, the DOL that boots
+when START is held at power-on, is installed. Press A, choose a card and a
+DOL, and confirm with START. Any DOL works, whatever its name; companion
+files are not copied. B in the file list returns to the card list. X removes
+the installed DOL after confirmation.
+
+An installed DOL is replaced only after the new one is written and verified.
+If Kunai Flash cannot hold both, the confirmation says so: the old DOL is then
+removed first, and a failed write leaves the slot empty.
+
 ### Delete a DOL
 
 Select **Flash Manager → Delete a DOL**, browse to a file, and confirm its
@@ -99,8 +111,9 @@ Press X on this screen to inspect any companion files.
   between a Depot package's original path and `/KUNAIGC/apps/<slug>.dol`.
   Companions keep their archive paths. Y toggles a DOL-only install.
 - **Internal Flash (LittleFS)** saves only the DOL to LittleFS as `swiss.dol`,
-  the filename used by START regardless of the app. Press START again to
-  confirm. Leave power on until completion. This can take several minutes.
+  the filename used by [START](#start-dol) regardless of the app. Press START
+  again to confirm; an installed DOL is replaced the same way as from a card.
+  Leave power on until completion. This can take several minutes.
 
 ### Companion files and conflicts
 

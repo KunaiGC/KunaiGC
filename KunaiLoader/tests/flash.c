@@ -146,13 +146,26 @@ int main(void)
     unsigned char data[9501], copy[9501];
     memset(data, 0x4e, sizeof(data));
     assert(!lfs_format(&fs, &config) && !lfs_mount(&fs, &config));
-    assert(save_start(&fs, data, sizeof(flash)));
-    assert(!save_start(&fs, data, sizeof(data)));
-    assert(save_start(&fs, data, sizeof(data)));
+    assert(!start_size(&fs));
+    assert(save_start(&fs, data, sizeof(flash), false));
+    assert(!save_start(&fs, data, sizeof(data), false) && start_size(&fs) == sizeof(data));
+    // Replacing keeps the old DOL until the new one is in place, also after
+    // an interrupted write left its staging file.
+    assert(!lfs_file_open(&fs, &file, "package.tmp", LFS_O_WRONLY | LFS_O_CREAT));
+    assert(!lfs_file_close(&fs, &file));
+    assert(save_start(&fs, data, sizeof(flash), false) && start_size(&fs) == sizeof(data));
+    data[0] = 0x21;
+    assert(!save_start(&fs, data, sizeof(data), false));
     assert(!lfs_file_open(&fs, &file, "swiss.dol", LFS_O_RDONLY));
     assert(lfs_file_read(&fs, &file, copy, sizeof(copy)) == sizeof(data));
     assert(!memcmp(copy, data, sizeof(data)));
-    assert(!lfs_file_close(&fs, &file) && !lfs_unmount(&fs));
+    assert(!lfs_file_close(&fs, &file));
+    // Room that only exists once the old DOL is gone.
+    size_t free_blocks = fs.cfg->block_count - lfs_fs_size(&fs);
+    size_t large = (free_blocks - 2) * fs.cfg->block_size;
+    assert(!flash_fits(&fs, large, 0) && flash_fits(&fs, large, sizeof(data)));
+    assert(!save_start(&fs, data, sizeof(data), true) && start_size(&fs) == sizeof(data));
+    assert(!lfs_unmount(&fs));
     unsigned char dol[512] = {0};
     dol[2] = dol[0x92] = 1;
     dol[0x48] = dol[0xe0] = 0x80;

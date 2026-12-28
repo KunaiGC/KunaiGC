@@ -359,9 +359,10 @@ int main(void)
     assert(!save_fat(&sd, "/bad.dol", buf, sizeof(buf)));
     BootPath preview;
     assert(default_path(&sd, preview) && !strcmp(preview, "/KUNAIGC/ipl.dol"));
-    assert(!load_selected(&sd, "/bad.dol"));
-    payload = load_selected(&sd, "/a.dol");
-    assert(payload && !memcmp(payload, disk[4], 1024));
+    assert(!load_selected(&sd, "/bad.dol", NULL));
+    size_t length = 0;
+    payload = load_selected(&sd, "/a.dol", &length);
+    assert(payload && length == 1024 && !memcmp(payload, disk[4], 1024));
     free(payload);
     assert(!set_key(&sd, KEY_DEFAULT, "/a.dol"));
     assert(default_path(&sd, preview) && !strcmp(preview, "/a.dol"));

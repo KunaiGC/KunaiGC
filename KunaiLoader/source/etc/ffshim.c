@@ -219,7 +219,7 @@ bool default_path(DISC_INTERFACE *device, BootPath path)
     return found;
 }
 
-static void *read_payload(const char *path, bool boot)
+static void *read_payload(const char *path, bool boot, size_t *length)
 {
     FIL file;
     void *payload = NULL;
@@ -232,6 +232,8 @@ static void *read_payload(const char *path, bool boot)
                 (boot && !valid_boot_header(payload, size))) {
                 free(payload);
                 payload = NULL;
+            } else if (length) {
+                *length = size;
             }
         }
         f_close(&file);
@@ -247,9 +249,9 @@ static void *load_path(DISC_INTERFACE *device, const char *path, unsigned key)
     drive = device;
     if (f_mount(&fs, "", 1) == FR_OK) {
         if (key < KEY_COUNT && binding(key, mapped))
-            payload = read_payload(mapped, true);
+            payload = read_payload(mapped, true, NULL);
         if (!payload)
-            payload = read_payload(path, key < KEY_COUNT);
+            payload = read_payload(path, key < KEY_COUNT, NULL);
     }
     unmount_drive();
     return payload;
@@ -260,11 +262,11 @@ void *load_boot(DISC_INTERFACE *device, unsigned key)
     return key < KEY_COUNT ? load_path(device, boot_keys[key].fallback, key) : NULL;
 }
 
-void *load_selected(DISC_INTERFACE *device, const char *path)
+void *load_selected(DISC_INTERFACE *device, const char *path, size_t *size)
 {
     FATFS fs;
     drive = device;
-    void *payload = f_mount(&fs, "", 1) == FR_OK ? read_payload(path, true) : NULL;
+    void *payload = f_mount(&fs, "", 1) == FR_OK ? read_payload(path, true, size) : NULL;
     unmount_drive();
     return payload;
 }

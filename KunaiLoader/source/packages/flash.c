@@ -6,15 +6,23 @@
 #include "catalog.h"
 #include "../etc/dol.h"
 
+bool flash_fits(lfs_t *fs, size_t size, size_t reclaim)
+{
+    lfs_ssize_t used = lfs_fs_size(fs);
+    if (used < 0 || (uint32_t)used >= fs->cfg->block_count)
+        return false;
+    // Three spare blocks for directory updates.
+    return size / fs->cfg->block_size + 3 <=
+           fs->cfg->block_count - used + reclaim / fs->cfg->block_size;
+}
+
 // Keep the previous file intact until a closed, byte-verified replacement
 // can be committed with one atomic LittleFS rename.
 const char *stage_verified(lfs_t *fs, const void *data, size_t size, const char *temp,
                            const char *target)
 {
     lfs_file_t file;
-    lfs_ssize_t used = lfs_fs_size(fs);
-    if (used < 0 || (uint32_t)used >= fs->cfg->block_count ||
-        size / fs->cfg->block_size + 3 > fs->cfg->block_count - used)
+    if (!flash_fits(fs, size, 0))
         return "Insufficient internal flash space.";
     if (lfs_file_open(fs, &file, temp, LFS_O_WRONLY | LFS_O_CREAT | LFS_O_EXCL) < 0)
         return "Cannot create staging file on flash.";
@@ -48,11 +56,28 @@ fail:
     return "Flash write or verification failed.";
 }
 
-const char *save_start(lfs_t *fs, const void *data, size_t size)
+long start_size(lfs_t *fs)
 {
     struct lfs_info info;
-    if (lfs_stat(fs, "swiss.dol", &info) != LFS_ERR_NOENT)
-        return "Internal START slot occupied or inaccessible.";
+    int err = lfs_stat(fs, "swiss.dol", &info);
+    if (err == LFS_ERR_NOENT)
+        return 0;
+    return err || info.type != LFS_TYPE_REG ? -1 : (long)info.size;
+}
+
+const char *save_start(lfs_t *fs, const void *data, size_t size, bool remove_old)
+{
+    if (start_size(fs) < 0)
+        return "Cannot inspect the START slot.";
+    // Left over from an interrupted write. Nothing else uses this name.
+    int err = lfs_remove(fs, "package.tmp");
+    if (err && err != LFS_ERR_NOENT)
+        return "Cannot clear the staging file.";
+    if (remove_old) {
+        err = lfs_remove(fs, "swiss.dol");
+        if (err && err != LFS_ERR_NOENT)
+            return "Cannot remove the old START DOL.";
+    }
     return stage_verified(fs, data, size, "package.tmp", "swiss.dol");
 }
 
