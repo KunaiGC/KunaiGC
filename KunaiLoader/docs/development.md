@@ -18,8 +18,18 @@ Run the following command with Docker.
 ```sh
 docker run --rm -v "$PWD:/src" -w /src \
   ghcr.io/extremscorner/libogc2@sha256:81dd56273bbc42aa791d4b379dcb499ec4d14bc80906cd2378876cf8c64355e4 \
-  sh -c 'make clean && make -j4 && make test'
+  sh -c 'make clean && make && make test'
 ```
+
+Do not add `-j` on x86-64: the link-time optimizer of this toolchain then
+crashes while linking.
+
+GitHub Actions
+([kunailoader.yml](../../.github/workflows/kunailoader.yml)) builds and tests
+every push in the same container and keeps both DOLs as a workflow artifact.
+Pushing a tag also publishes a GitHub release with `KunaiLoader.dol` and
+`KunaiLoader.flash.dol`. These builds have no [signed
+catalog](#optional-signed-catalog).
 
 `make test` exercises FatFs, simulated EXI, exclusive MMCE, hotkey changes, SD devices and LittleFS
 on simulated flash. It checks 480/576-line rendering, framebuffer swaps,

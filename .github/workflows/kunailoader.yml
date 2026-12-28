@@ -1,0 +1,51 @@
+name: KunaiLoader
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # A branch in this repository already runs on push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    # The tested toolchain from KunaiLoader/docs/development.md.
+    container: ghcr.io/extremscorner/libogc2@sha256:81dd56273bbc42aa791d4b379dcb499ec4d14bc80906cd2378876cf8c64355e4
+    defaults:
+      run:
+        working-directory: KunaiLoader
+    steps:
+      - uses: actions/checkout@v7
+      # Serial: with -j the link-time optimizer crashes on x86-64 runners.
+      - name: Build
+        run: make
+      - name: Test
+        run: make test
+      - uses: actions/upload-artifact@v7
+        with:
+          name: KunaiLoader
+          path: |
+            KunaiLoader/build/KunaiLoader.dol
+            KunaiLoader/build/KunaiLoader.flash.dol
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: KunaiLoader
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" KunaiLoader.dol KunaiLoader.flash.dol \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
